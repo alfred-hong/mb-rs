@@ -442,7 +442,7 @@ pub async fn run(
     common: &Common,
 ) -> anyhow::Result<()> {
     if common.unit.is_some() {
-        anyhow::bail!("--addr is not used with a script; each line names its node");
+        anyhow::bail!("--unit is not used with a script; each line names its node");
     }
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let tests = parse_script(&String::from_utf8_lossy(&bytes))

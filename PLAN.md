@@ -133,7 +133,20 @@
 - [x] Keep `*.pdf` out of the crate, and delete the empty `justfile`
 - [x] Compare both READMEs, and correct the Chinese sentence about unwritten file records
 - [x] Add the MIT license text, and declare `MIT` in `Cargo.toml`
-- [ ] Raise the version before the next release. 1.2.5 is already published
+- [x] Raise the version before the next release. 1.2.5 is already published
+
+## Release 1.2.6
+
+### Description
+Rename the address flags, shorten the READMEs, add CSV examples, and publish. Older sections of this file keep the flag names that were in use at the time.
+
+- [x] Device address: `--unit`, with `--slave_id`, `--unit_id`, and `--device_address`. Replaces `--modbus_address` and `--addr`
+- [x] Register address: `--address`, with `--register_address`. Replaces the old `--unit`. `--read-address` replaces `--read-unit`
+- [x] No offset flag exists, so none was renamed
+- [x] Rewrite both READMEs and comment every example command
+- [x] `examples/server-map.csv` and `examples/modscan-test.csv`, checked by an integration test
+- [ ] Publish 1.2.6 to crates.io
+- [ ] GitHub release `v1.2.6` with the Linux binaries
 
 ### 2026-12-24 upgrade
 - [x] Raise anyhow to 1.0.105, backon to 1.7.1, clap to 4.6.10, clap_complete to 4.6.12, jiff to 1.1.1, and tokio to 1.55.0, and refresh `Cargo.lock`

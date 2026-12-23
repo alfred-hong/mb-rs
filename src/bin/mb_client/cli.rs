@@ -172,12 +172,15 @@ pub struct Common {
     )]
     pub flow_control: FlowControl,
 
-    /// Modbus station address. `--addr` is the same flag. TCP uses 255, the device itself, when
-    /// omitted. A serial line requires 1-247, or 0 to broadcast a write.
+    /// Modbus device address (station/unit ID). Aliases: `--slave_id`, `--unit_id`,
+    /// `--device_address`. TCP uses 255, the device itself, when omitted. A serial line requires
+    /// 1-247, or 0 to broadcast a write.
     #[arg(
-        long = "modbus_address",
-        visible_alias = "addr",
-        value_name = "ADDRESS",
+        long = "unit",
+        visible_alias = "slave_id",
+        visible_alias = "unit_id",
+        visible_alias = "device_address",
+        value_name = "UNIT",
         value_parser = parse_station,
         allow_hyphen_values = true,
         display_order = 8
@@ -261,7 +264,7 @@ pub enum AddressNotation {
     author,
     version,
     about = "Modbus TCP, UDP, RTU, and ASCII client",
-    after_help = "EXAMPLES:\n    mb_client read holding --ip 127.0.0.1 --port 502 --unit 1\n    mb_client read holding --ip 127.0.0.1 --unit 40001 --addr 1\n    mb_client read coil --ip 192.168.1.100 --unit 0x10 --qty 8\n    mb_client write holding --ip 127.0.0.1 --unit 100 --value 0x2A\n    mb_client write coil --ip 127.0.0.1 --unit 0 --value 1,0,1,1"
+    after_help = "EXAMPLES:\n    # Read holding register 1 over TCP\n    mb_client read holding --ip 127.0.0.1 --port 502 --address 1\n    # Read holding register 40001 from unit 1\n    mb_client read holding --ip 127.0.0.1 --address 40001 --unit 1\n    # Read 8 coils starting at 0x10\n    mb_client read coil --ip 192.168.1.100 --address 0x10 --qty 8\n    # Write 0x2A to holding register 100\n    mb_client write holding --ip 127.0.0.1 --address 100 --value 0x2A\n    # Write 4 coils starting at address 0\n    mb_client write coil --ip 127.0.0.1 --address 0 --value 1,0,1,1"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -503,13 +506,13 @@ pub enum Command {
     /// Write holding registers, then read holding registers (FC 23)
     ReadWrite {
         /// Register to read: decimal PDU, 0x hex, or a 4XXXX holding reference
-        #[arg(long = "read-unit", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
+        #[arg(long = "read-address", visible_alias = "read_register_address", value_name = "ADDRESS", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         read_addr: u16,
         /// Read quantity (1-125)
         #[arg(long = "read-qty", default_value_t = 1, value_parser = validate_register_qty, allow_hyphen_values = true)]
         read_qty: u16,
         /// Register to write: decimal PDU, 0x hex, or a 4XXXX holding reference
-        #[arg(long = "unit", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         start: u16,
         /// Values to write before the read, comma-separated. At most 121 registers. Write a list
         /// that starts with a negative number as `--value=-1,-2`.
@@ -560,7 +563,7 @@ pub enum ReadArea {
     #[command(visible_alias = "discrete-output", visible_alias = "0xxxx")]
     Coil {
         /// PDU address (decimal or 0x hex) or a 0XXXX reference. 00001 is PDU 0.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_coil_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_coil_address, allow_hyphen_values = true)]
         start: u16,
         /// Quantity (default 1, max 2000)
         #[arg(long = "qty", default_value_t = 1, value_parser = validate_coil_qty, allow_hyphen_values = true, display_order = 6)]
@@ -577,7 +580,7 @@ pub enum ReadArea {
     #[command(visible_alias = "discrete-input", visible_alias = "1xxxx")]
     Discrete {
         /// PDU address (decimal or 0x hex) or a 1XXXX reference. 10001 is PDU 0.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_discrete_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_discrete_address, allow_hyphen_values = true)]
         start: u16,
         /// Quantity (default 1, max 2000)
         #[arg(long = "qty", default_value_t = 1, value_parser = validate_coil_qty, allow_hyphen_values = true, display_order = 6)]
@@ -591,7 +594,7 @@ pub enum ReadArea {
     #[command(visible_alias = "holding-register", visible_alias = "4xxxx")]
     Holding {
         /// PDU address (decimal or 0x hex) or a 4XXXX reference. 40001 is PDU 0.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         start: u16,
         /// Quantity (default 1, max 125)
         #[arg(long = "qty", default_value_t = 1, value_parser = validate_register_qty, allow_hyphen_values = true, display_order = 6)]
@@ -610,7 +613,7 @@ pub enum ReadArea {
     #[command(visible_alias = "input-register", visible_alias = "3xxxx")]
     Input {
         /// PDU address (decimal or 0x hex) or a 3XXXX reference. 30001 is PDU 0.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_input_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_input_address, allow_hyphen_values = true)]
         start: u16,
         /// Quantity (default 1, max 125)
         #[arg(long = "qty", default_value_t = 1, value_parser = validate_register_qty, allow_hyphen_values = true, display_order = 6)]
@@ -650,10 +653,10 @@ pub enum ReadArea {
         #[command(flatten)]
         timing: ReadTiming,
     },
-    /// Read a FIFO queue (FC 24). The holding register at `--unit` holds the count.
+    /// Read a FIFO queue (FC 24). The holding register at `--address` holds the count.
     Fifo {
         /// FIFO pointer: decimal PDU, 0x hex, or a 4XXXX holding reference
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         start: u16,
         #[command(flatten)]
         decode: DecodeArgs,
@@ -701,7 +704,7 @@ pub enum WriteArea {
     #[command(visible_alias = "discrete-output", visible_alias = "0xxxx")]
     Coil {
         /// PDU address (decimal or 0x hex) or a 0XXXX reference. 00001 is PDU 0.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_coil_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_coil_address, allow_hyphen_values = true)]
         start: u16,
         #[command(flatten)]
         source: ValueSource,
@@ -715,7 +718,7 @@ pub enum WriteArea {
     #[command(visible_alias = "holding-register", visible_alias = "4xxxx")]
     Holding {
         /// PDU address (decimal or 0x hex) or a 4XXXX reference. 40001 is PDU 0.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         start: u16,
         #[command(flatten)]
         source: ValueSource,
@@ -730,7 +733,7 @@ pub enum WriteArea {
     /// Mask-write one holding register (FC 22): `(current AND and) OR (or AND NOT and)`
     Mask {
         /// PDU address (decimal or 0x hex) or a 4XXXX reference
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         start: u16,
         /// AND mask, decimal or 0x hex
         #[arg(long = "and", value_parser = crate::address::parse_word, allow_hyphen_values = true)]
@@ -759,7 +762,7 @@ pub enum WriteArea {
     #[command(visible_alias = "discrete-input", visible_alias = "1xxxx")]
     Discrete {
         /// PDU address or a 1XXXX reference. The write is rejected either way.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_discrete_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_discrete_address, allow_hyphen_values = true)]
         start: Option<u16>,
         /// Values are not written. Discrete inputs stay read-only.
         #[arg(long = "value")]
@@ -771,7 +774,7 @@ pub enum WriteArea {
     #[command(visible_alias = "input-register", visible_alias = "3xxxx")]
     Input {
         /// PDU address or a 3XXXX reference. The write is rejected either way.
-        #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_input_address, allow_hyphen_values = true)]
+        #[arg(long = "address", visible_alias = "register_address", value_name = "ADDRESS", value_parser = crate::address::parse_input_address, allow_hyphen_values = true)]
         start: Option<u16>,
         /// Values are not written. Input registers stay read-only.
         #[arg(long = "value")]

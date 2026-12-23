@@ -42,13 +42,13 @@ pub fn check_station(common: &Common, access: Access) -> anyhow::Result<()> {
     }
     match common.unit {
         None => anyhow::bail!(
-            "a serial line requires --addr: 1-247, or 0 to broadcast a write to every station"
+            "a serial line requires --unit: 1-247, or 0 to broadcast a write to every station"
         ),
         Some(0) if access == Access::Read => {
-            anyhow::bail!("station 0 is broadcast and accepts writes only; use --addr 1-247")
+            anyhow::bail!("station 0 is broadcast and accepts writes only; use --unit 1-247")
         }
         Some(station @ 248..) => {
-            anyhow::bail!("station {station} is reserved on a serial line; use --addr 1-247")
+            anyhow::bail!("station {station} is reserved on a serial line; use --unit 1-247")
         }
         Some(_) => Ok(()),
     }

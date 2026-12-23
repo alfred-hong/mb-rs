@@ -233,7 +233,7 @@ async fn an_ascii_broadcast_ends_without_a_reply() {
 }
 
 fn common(args: &[&str]) -> Common {
-    let head = ["mb_client", "read", "holding", "--unit", "0"];
+    let head = ["mb_client", "read", "holding", "--address", "0"];
     let cli = Cli::try_parse_from(head.iter().chain(args)).unwrap();
     match cli.cmd {
         Command::Read {
@@ -249,20 +249,20 @@ fn a_serial_line_needs_a_valid_station() {
         let common = common(&[&["--device", "/dev/null"], station].concat());
         check_station(&common, access).map_err(|err| err.to_string())
     };
-    assert!(check(&[], Access::Read).unwrap_err().contains("--addr"));
-    assert!(check(&["--addr", "0"], Access::Read).is_err());
-    assert!(check(&["--addr", "0"], Access::Write).is_ok());
-    assert!(check(&["--addr", "247"], Access::Read).is_ok());
-    assert!(check(&["--addr", "248"], Access::Write).is_err());
+    assert!(check(&[], Access::Read).unwrap_err().contains("--unit"));
+    assert!(check(&["--unit", "0"], Access::Read).is_err());
+    assert!(check(&["--unit", "0"], Access::Write).is_ok());
+    assert!(check(&["--unit", "247"], Access::Read).is_ok());
+    assert!(check(&["--unit", "248"], Access::Write).is_err());
 }
 
 #[test]
 fn defaults_follow_the_implementation_guides() {
     let tcp = common(&["--ip", "127.0.0.1"]);
     assert_eq!(tcp.station(), 255);
-    assert!(!common(&["--ip", "127.0.0.1", "--addr", "0"]).is_broadcast());
+    assert!(!common(&["--ip", "127.0.0.1", "--unit", "0"]).is_broadcast());
     assert_eq!(
-        transport_retries(&common(&["--device", "x", "--addr", "0"])),
+        transport_retries(&common(&["--device", "x", "--unit", "0"])),
         0
     );
 

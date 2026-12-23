@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
             eprint!("{text}");
             if connection_flag_before_command(&text) {
                 eprintln!(
-                    "Put connection and station flags after the command, for example: mb_client read holding --ip 127.0.0.1 --addr 1 --unit 0"
+                    "Put connection and station flags after the command, for example: mb_client read holding --ip 127.0.0.1 --unit 1 --address 0"
                 );
             }
             std::process::exit(err.exit_code());
@@ -430,8 +430,10 @@ fn connection_flag_before_command(text: &str) -> bool {
         "'--flow-control'",
         "'--ascii'",
         "'--ascii-delimiter'",
-        "'--modbus_address'",
-        "'--addr'",
+        "'--unit'",
+        "'--slave_id'",
+        "'--unit_id'",
+        "'--device_address'",
         "'--verbose'",
         "'-v'",
         "'--notation'",

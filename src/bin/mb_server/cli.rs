@@ -9,7 +9,7 @@ use std::{net::IpAddr, path::PathBuf};
     author,
     version,
     about = "Modbus TCP, UDP, RTU, and ASCII memory server",
-    after_help = "EXAMPLES:\n    mb_server\n    mb_server --port 5020 --modbus_address 1 --modbus_address 2\n    mb_server --rtu-over-tcp --port 5020\n    mb_server --device /dev/ttyUSB0 --addr 1"
+    after_help = "EXAMPLES:\n    # Start TCP server on 0.0.0.0:502 serving unit 1\n    mb_server\n    # Serve units 1 and 2 on TCP port 5020\n    mb_server --port 5020 --unit 1 --unit 2\n    # Serve RTU frames over TCP port 5020\n    mb_server --rtu-over-tcp --port 5020\n    # Serve serial RTU on /dev/ttyUSB0 for unit 1\n    mb_server --device /dev/ttyUSB0 --unit 1"
 )]
 pub struct Cli {
     /// IP address to bind to (TCP and UDP)
@@ -70,12 +70,15 @@ pub struct Cli {
     )]
     pub frame_gap_us: Option<u32>,
 
-    /// Modbus station address. Repeat the flag for more than one station. `--addr` is the same flag.
+    /// Modbus device address (station/unit ID). Repeat the flag for more than one station.
+    /// Aliases: `--slave_id`, `--unit_id`, `--device_address`.
     /// Stations are 1-247. Omitting the flag serves station 1.
     #[arg(
-        long = "modbus_address",
-        visible_alias = "addr",
-        value_name = "ADDRESS",
+        long = "unit",
+        visible_alias = "slave_id",
+        visible_alias = "unit_id",
+        visible_alias = "device_address",
+        value_name = "UNIT",
         action = clap::ArgAction::Append,
         display_order = 8
     )]
@@ -172,12 +175,12 @@ pub fn served_stations(units: &[u8]) -> anyhow::Result<Vec<u8>> {
     };
     if let Some(reserved) = stations.iter().find(|station| **station > 247) {
         return Err(anyhow::anyhow!(
-            "station {reserved} is reserved; --modbus_address accepts 1-247"
+            "station {reserved} is reserved; --unit accepts 1-247"
         ));
     }
     if stations.contains(&0) {
         return Err(anyhow::anyhow!(
-            "station 0 is the broadcast address and cannot be selected with --modbus_address"
+            "station 0 is the broadcast address and cannot be selected with --unit"
         ));
     }
     Ok(stations)

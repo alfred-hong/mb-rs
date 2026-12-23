@@ -33,10 +33,15 @@ struct Server {
 
 impl Server {
     fn start(extra: &[&str]) -> Self {
+        Self::start_with(SNAPSHOT, extra)
+    }
+
+    /// Start a server on a private copy of `snapshot`, because a clean stop rewrites the file.
+    fn start_with(snapshot: &str, extra: &[&str]) -> Self {
         let _guard = startup_lock().lock().expect("server startup lock");
         let port = free_port();
         let csv = std::env::temp_dir().join(format!("mb-rs-{}-{port}.csv", std::process::id()));
-        std::fs::write(&csv, SNAPSHOT).expect("write snapshot");
+        std::fs::write(&csv, snapshot).expect("write snapshot");
 
         let port_text = port.to_string();
         let csv_text = csv.to_string_lossy().into_owned();
@@ -232,7 +237,14 @@ fn read_holding(port: u16, station: u8, address: u16, qty: u16) -> String {
     let output = run_client(
         port,
         &[
-            "read", "holding", "--addr", &station, "--unit", &address, "--qty", &qty,
+            "read",
+            "holding",
+            "--unit",
+            &station,
+            "--address",
+            &address,
+            "--qty",
+            &qty,
         ],
     );
     expect_ok(&output)
@@ -249,7 +261,16 @@ fn client_reads_the_server_snapshot() {
     let decoded = run_client(
         server.port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "1", "--decode", "hex",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "1",
+            "--decode",
+            "hex",
         ],
     );
     let decoded = expect_ok(&decoded);
@@ -257,7 +278,16 @@ fn client_reads_the_server_snapshot() {
 
     let coils = run_client(
         server.port,
-        &["read", "coil", "--addr", "1", "--unit", "0", "--qty", "2"],
+        &[
+            "read",
+            "coil",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
+        ],
     );
     let coils = expect_ok(&coils);
     assert!(coils.contains("0        ON"), "{coils}");
@@ -265,7 +295,16 @@ fn client_reads_the_server_snapshot() {
 
     let inputs = run_client(
         server.port,
-        &["read", "input", "--addr", "1", "--unit", "0", "--qty", "1"],
+        &[
+            "read",
+            "input",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "1",
+        ],
     );
     let inputs = expect_ok(&inputs);
     assert!(inputs.contains("0        42"), "{inputs}");
@@ -273,7 +312,14 @@ fn client_reads_the_server_snapshot() {
     let discrete = run_client(
         server.port,
         &[
-            "read", "discrete", "--addr", "1", "--unit", "0", "--qty", "2",
+            "read",
+            "discrete",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
         ],
     );
     let discrete = expect_ok(&discrete);
@@ -283,12 +329,19 @@ fn client_reads_the_server_snapshot() {
 
 #[test]
 fn client_write_is_visible_from_the_other_station() {
-    let server = Server::start(&["--modbus_address", "1", "--modbus_address", "2"]);
+    let server = Server::start(&["--unit", "1", "--unit", "2"]);
 
     let written = run_client(
         server.port,
         &[
-            "write", "holding", "--addr", "2", "--unit", "0", "--value", "99",
+            "write",
+            "holding",
+            "--unit",
+            "2",
+            "--address",
+            "0",
+            "--value",
+            "99",
         ],
     );
     let written = expect_ok(&written);
@@ -300,13 +353,29 @@ fn client_write_is_visible_from_the_other_station() {
     let coil = run_client(
         server.port,
         &[
-            "write", "coil", "--addr", "1", "--unit", "1", "--value", "1",
+            "write",
+            "coil",
+            "--unit",
+            "1",
+            "--address",
+            "1",
+            "--value",
+            "1",
         ],
     );
     expect_ok(&coil);
     let coils = run_client(
         server.port,
-        &["read", "coil", "--addr", "2", "--unit", "1", "--qty", "1"],
+        &[
+            "read",
+            "coil",
+            "--unit",
+            "2",
+            "--address",
+            "1",
+            "--qty",
+            "1",
+        ],
     );
     let coils = expect_ok(&coils);
     assert!(coils.contains("1        ON"), "{coils}");
@@ -318,7 +387,14 @@ fn address_outside_the_window_is_exception_02() {
     let output = run_client(
         server.port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "2", "--qty", "1",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "2",
+            "--qty",
+            "1",
         ],
     );
     assert!(!output.status.success());
@@ -335,7 +411,14 @@ fn forced_exception_does_not_change_the_register() {
     let output = run_client(
         server.port,
         &[
-            "write", "holding", "--addr", "1", "--unit", "0", "--value", "55",
+            "write",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "55",
         ],
     );
     assert!(!output.status.success());
@@ -357,9 +440,9 @@ fn unknown_station_gets_no_response() {
         &[
             "read",
             "holding",
-            "--addr",
-            "9",
             "--unit",
+            "9",
+            "--address",
             "0",
             "--qty",
             "1",
@@ -379,9 +462,9 @@ fn silence_discards_a_client_write() {
         &[
             "write",
             "holding",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "1",
             "--value",
             "55",
@@ -402,7 +485,14 @@ fn clean_stop_rewrites_the_snapshot() {
     let written = run_client(
         server.port,
         &[
-            "write", "holding", "--addr", "1", "--unit", "0", "--value", "99",
+            "write",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "99",
         ],
     );
     expect_ok(&written);
@@ -442,13 +532,20 @@ fn tcp_unit_0_and_an_omitted_station_reach_the_device() {
     assert_client_ok(
         server.port,
         &[
-            "write", "holding", "--addr", "0", "--unit", "0", "--value", "77",
+            "write",
+            "holding",
+            "--unit",
+            "0",
+            "--address",
+            "0",
+            "--value",
+            "77",
         ],
         "Wrote holding",
     );
     assert_client_ok(
         server.port,
-        &["read", "holding", "--unit", "0"],
+        &["read", "holding", "--address", "0"],
         "0        77",
     );
 }
@@ -459,7 +556,14 @@ fn device_failure_exception_does_not_return_the_register() {
     let output = run_client(
         server.port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "1",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "1",
         ],
     );
     assert!(!output.status.success());
@@ -472,8 +576,8 @@ fn device_failure_exception_does_not_return_the_register() {
 
 #[test]
 fn server_rejects_bad_arguments_and_snapshots() {
-    expect_server_rejects(&["--modbus_address", "0"], "broadcast");
-    expect_server_rejects(&["--modbus_address", "248"], "1-247");
+    expect_server_rejects(&["--unit", "0"], "broadcast");
+    expect_server_rejects(&["--unit", "248"], "1-247");
     expect_server_rejects(
         &["--ip", "127.0.0.1", "--device", "/dev/null"],
         "cannot be used with",
@@ -536,7 +640,14 @@ fn client_reports_a_closed_port() {
     let output = run_client(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "1",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "1",
         ],
     );
     assert!(!output.status.success());
@@ -578,9 +689,9 @@ fn scan_interval_is_shorter_than_one_second() {
         &[
             "read",
             "holding",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--qty",
             "1",
@@ -606,9 +717,9 @@ fn a_failed_scan_stays_up_and_counts_the_miss() {
         &[
             "read",
             "holding",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--qty",
             "1",
@@ -634,9 +745,9 @@ fn scan_log_records_each_sample() {
         &[
             "read",
             "holding",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--qty",
             "1",
@@ -664,9 +775,9 @@ fn modicon_notation_prints_the_area_reference() {
         &[
             "read",
             "holding",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--qty",
             "1",
@@ -684,21 +795,28 @@ fn modicon_notation_prints_the_area_reference() {
 fn hex_notation_covers_coil_register_and_decoded_tables() {
     let server = Server::start(&["--num-holding", "200"]);
     let port = server.port;
-    let write = ["write", "holding", "--unit", "100", "--value", "5,6"];
+    let write = ["write", "holding", "--address", "100", "--value", "5,6"];
     let hex = ["--notation", "hex"];
     for (args, needle) in [
         (
-            &["read", "coil", "--unit", "0", "--qty", "2"][..],
+            &["read", "coil", "--address", "0", "--qty", "2"][..],
             "0x0001   OFF",
         ),
         (&write, "0x0065   6"),
         (
-            &["read", "holding", "--unit", "100", "--qty", "2"],
+            &["read", "holding", "--address", "100", "--qty", "2"],
             "0x0064   5",
         ),
         (
             &[
-                "read", "holding", "--unit", "100", "--qty", "2", "--decode", "u16",
+                "read",
+                "holding",
+                "--address",
+                "100",
+                "--qty",
+                "2",
+                "--decode",
+                "u16",
             ],
             "0x0065   6",
         ),
@@ -720,11 +838,24 @@ fn encoded_writes_read_back_with_the_same_flags() {
     for layout in layouts {
         for (format, value) in [("f32", "--value=-1.5,2.25"), ("i32", "--value=-7,8")] {
             let write = [
-                "write", "holding", "--unit", "10", "--encode", format, value,
+                "write",
+                "holding",
+                "--address",
+                "10",
+                "--encode",
+                format,
+                value,
             ];
             assert_client_ok(port, &[&write, layout].concat(), "Wrote 4 holding");
             let read = [
-                "read", "holding", "--unit", "10", "--qty", "4", "--decode", format,
+                "read",
+                "holding",
+                "--address",
+                "10",
+                "--qty",
+                "4",
+                "--decode",
+                format,
             ];
             let text = client_ok(port, &[&read, layout].concat());
             for expected in value.trim_start_matches("--value=").split(',') {
@@ -736,11 +867,11 @@ fn encoded_writes_read_back_with_the_same_flags() {
         }
         let both = [
             "read-write",
-            "--read-unit",
+            "--read-address",
             "20",
             "--read-qty",
             "2",
-            "--unit",
+            "--address",
             "20",
             "--value",
             "-9",
@@ -751,7 +882,7 @@ fn encoded_writes_read_back_with_the_same_flags() {
         ];
         assert_client_ok(port, &[&both, layout].concat(), "20       -9");
     }
-    let one = ["write", "holding", "--unit", "0", "--value"];
+    let one = ["write", "holding", "--address", "0", "--value"];
     for (rest, needle) in [
         (&["70000", "--encode", "u16"][..], "u16 value"),
         (&["70000"], "0-65535"),
@@ -780,7 +911,7 @@ fn saved_values_can_be_written_back() {
         &[
             "read",
             "holding",
-            "--unit",
+            "--address",
             "0",
             "--qty",
             "2",
@@ -790,9 +921,9 @@ fn saved_values_can_be_written_back() {
     );
     client_ok(
         port,
-        &["write", "holding", "--unit", "10", "--value-file", file],
+        &["write", "holding", "--address", "10", "--value-file", file],
     );
-    let copied = client_ok(port, &["read", "holding", "--unit", "10", "--qty", "2"]);
+    let copied = client_ok(port, &["read", "holding", "--address", "10", "--qty", "2"]);
     assert!(
         copied.contains("10       1234") && copied.contains("11       7"),
         "{copied}"
@@ -803,7 +934,7 @@ fn saved_values_can_be_written_back() {
         &[
             "read",
             "coil",
-            "--unit",
+            "--address",
             "0",
             "--qty",
             "2",
@@ -813,15 +944,15 @@ fn saved_values_can_be_written_back() {
     );
     client_ok(
         port,
-        &["write", "coil", "--unit", "10", "--value-file", file],
+        &["write", "coil", "--address", "10", "--value-file", file],
     );
-    let copied = client_ok(port, &["read", "coil", "--unit", "10", "--qty", "2"]);
+    let copied = client_ok(port, &["read", "coil", "--address", "10", "--qty", "2"]);
     assert!(
         copied.contains("10       ON") && copied.contains("11       OFF"),
         "{copied}"
     );
 
-    let write = ["write", "holding", "--unit", "0", "--value-file", file];
+    let write = ["write", "holding", "--address", "0", "--value-file", file];
     std::fs::write(&path, "1\nfive\n").unwrap();
     assert_client_err(port, &write, "line 2");
     assert_client_err(
@@ -838,7 +969,15 @@ fn multiple_uses_the_multiple_write_function_for_one_value() {
     let server = Server::start(&[]);
     for (area, single, multiple) in [("coil", "05", "0F"), ("holding", "06", "10")] {
         let write = [
-            "write", area, "--unit", "0", "--value", "1", "--addr", "1", "-v",
+            "write",
+            area,
+            "--address",
+            "0",
+            "--value",
+            "1",
+            "--unit",
+            "1",
+            "-v",
         ];
         for (extra, function) in [(&[][..], single), (&["--multiple"], multiple)] {
             let output = run_client(server.port, &[&write, extra].concat());
@@ -893,7 +1032,7 @@ fn udp_device(script: Vec<Vec<UdpReply>>) -> (u16, std::thread::JoinHandle<Vec<V
 #[test]
 fn udp_requests_use_one_datagram_and_ignore_foreign_replies() {
     use UdpReply::{Pdu, Raw};
-    let read = ["read", "holding", "--unit", "0", "--udp"];
+    let read = ["read", "holding", "--address", "0", "--udp"];
     let (port, device) = udp_device(vec![vec![
         Raw(b"noise"),
         Raw(&[0, 0, 0, 0, 0, 5, 255, 3, 2, 0, 1, 9]),
@@ -931,7 +1070,7 @@ fn udp_requests_use_one_datagram_and_ignore_foreign_replies() {
 fn udp_needs_an_ip_address() {
     for args in [&["--udp"][..], &["--udp", "--device", "/dev/null"]] {
         let output = Command::new(env!("CARGO_BIN_EXE_mb_client"))
-            .args(["read", "coil", "--unit", "0"])
+            .args(["read", "coil", "--address", "0"])
             .args(args)
             .output()
             .unwrap();
@@ -942,29 +1081,32 @@ fn udp_needs_an_ip_address() {
 /// Run every public function against a fresh server with at least 200 points in each area.
 fn check_every_public_function(run: impl Fn(&[&str]) -> Output) {
     for (args, needle) in [
-        (&["write", "coil", "--unit", "0", "--value", "1"][..], "ON"),
         (
-            &["write", "coil", "--unit", "1", "--value", "0,1"],
+            &["write", "coil", "--address", "0", "--value", "1"][..],
+            "ON",
+        ),
+        (
+            &["write", "coil", "--address", "1", "--value", "0,1"],
             "Wrote 2",
         ),
         (
-            &["read", "coil", "--unit", "0", "--qty", "3"],
+            &["read", "coil", "--address", "0", "--qty", "3"],
             "2        ON",
         ),
-        (&["read", "discrete", "--unit", "0"], "OFF"),
+        (&["read", "discrete", "--address", "0"], "OFF"),
         (
-            &["write", "holding", "--unit", "0", "--value", "2"],
+            &["write", "holding", "--address", "0", "--value", "2"],
             "Wrote",
         ),
         (
-            &["write", "holding", "--unit", "1", "--value", "18,9"],
+            &["write", "holding", "--address", "1", "--value", "18,9"],
             "Wrote 2",
         ),
         (
-            &["read", "holding", "--unit", "0", "--qty", "125"],
+            &["read", "holding", "--address", "0", "--qty", "125"],
             "2        9",
         ),
-        (&["read", "input", "--unit", "0"], "Read 1"),
+        (&["read", "input", "--address", "0"], "Read 1"),
         (&["read", "exception-status"], "coil 0: ON"),
         (
             &["diagnostics", "--sub", "echo", "--data", "0xA537"],
@@ -975,19 +1117,26 @@ fn check_every_public_function(run: impl Fn(&[&str]) -> Output) {
         (&["read", "server-id"], "mb-rs"),
         (&["write", "file", "--group", "4:7:1711,2"], "Wrote 1 file"),
         (&["read", "file", "--group", "4:7:2"], "1711"),
-        (&["read", "fifo", "--unit", "0"], "count 2"),
+        (&["read", "fifo", "--address", "0"], "count 2"),
         (
             &[
-                "write", "mask", "--unit", "1", "--and", "0xF2", "--or", "0x25",
+                "write",
+                "mask",
+                "--address",
+                "1",
+                "--and",
+                "0xF2",
+                "--or",
+                "0x25",
             ],
             "Mask",
         ),
         (
             &[
                 "read-write",
-                "--read-unit",
+                "--read-address",
                 "1",
-                "--unit",
+                "--address",
                 "3",
                 "--value",
                 "5",
@@ -996,10 +1145,10 @@ fn check_every_public_function(run: impl Fn(&[&str]) -> Output) {
         ),
         (&["read", "device-id", "--code", "regular"], "VendorUrl"),
     ] {
-        let text = expect_ok(&run(&[args, &["--addr", "1"]].concat()));
+        let text = expect_ok(&run(&[args, &["--unit", "1"]].concat()));
         assert!(text.contains(needle), "{args:?}: {text}");
     }
-    let unknown = run(&["raw", "--function", "65", "--addr", "1"]);
+    let unknown = run(&["raw", "--function", "65", "--unit", "1"]);
     assert!(stderr(&unknown).contains("IllegalFunction"), "{unknown:?}");
 }
 
@@ -1019,7 +1168,15 @@ fn every_public_function_works_over_udp() {
     let mut server = Server::start(&[&LARGE[..], &["--udp"]].concat());
     let port = server.port;
     check_every_public_function(|args| run_client(port, &[args, &["--udp"]].concat()));
-    let write = ["write", "holding", "--unit", "9", "--value", "99", "--udp"];
+    let write = [
+        "write",
+        "holding",
+        "--address",
+        "9",
+        "--value",
+        "99",
+        "--udp",
+    ];
     assert_client_ok(port, &write, "Wrote");
     let csv = server.csv.clone();
     server.stop_and_keep_snapshot();
@@ -1073,7 +1230,7 @@ fn udp_server_drops_malformed_datagrams_and_delays_only_the_response() {
 fn udp_server_applies_faults_like_tcp() {
     let udp = ["--udp", "--response-timeout", "1", "--retries", "0"];
     let write = [
-        &["write", "holding", "--unit", "0", "--value", "5"][..],
+        &["write", "holding", "--address", "0", "--value", "5"][..],
         &udp,
     ]
     .concat();
@@ -1087,7 +1244,7 @@ fn udp_server_applies_faults_like_tcp() {
     assert_client_err(forced.port, &write, "ServerDeviceFailure");
     let silent = Server::start(&["--udp", "--silence-writes"]);
     expect_no_response(&run_client(silent.port, &write));
-    let read = [&["read", "holding", "--unit", "0"][..], &udp].concat();
+    let read = [&["read", "holding", "--address", "0"][..], &udp].concat();
     assert_client_ok(silent.port, &read, "0        1234");
     for other in [
         &["--rtu-over-tcp"][..],
@@ -1102,6 +1259,27 @@ fn script_file(name: &str, text: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("mb-rs-{name}-{}.csv", std::process::id()));
     std::fs::write(&path, text).unwrap();
     path
+}
+
+#[test]
+fn the_example_script_passes_against_the_example_map() {
+    let size = "10000";
+    let server = Server::start_with(
+        include_str!("../examples/server-map.csv"),
+        &[
+            "--num-coils",
+            size,
+            "--num-discrete",
+            size,
+            "--num-holding",
+            size,
+            "--num-input",
+            size,
+        ],
+    );
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/modscan-test.csv");
+    let text = client_ok(server.port, &["script", script, "--response-timeout", "1"]);
+    assert!(text.ends_with("14 passed, 0 failed, 0 skipped\n"), "{text}");
 }
 
 #[test]
@@ -1152,7 +1330,14 @@ end
     assert_client_ok(
         server.port,
         &[
-            "read", "holding", "--unit", "99", "--qty", "2", "--decode", "f32",
+            "read",
+            "holding",
+            "--address",
+            "99",
+            "--qty",
+            "2",
+            "--decode",
+            "f32",
         ],
         "99       1.0",
     );
@@ -1187,7 +1372,7 @@ No answer,9,3,1,1,0,D
     }
     assert_client_err(
         server.port,
-        &[&base[..], &["--addr", "1"]].concat(),
+        &[&base[..], &["--unit", "1"]].concat(),
         "names its node",
     );
 
@@ -1202,7 +1387,15 @@ fn verbose_client_prints_frame_bytes() {
     let output = run_client(
         server.port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "1", "-v",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "1",
+            "-v",
         ],
     );
     expect_ok(&output);
@@ -1220,9 +1413,9 @@ fn response_timeout_ends_a_silent_station_sooner() {
         &[
             "read",
             "holding",
-            "--addr",
-            "9",
             "--unit",
+            "9",
+            "--address",
             "0",
             "--qty",
             "1",
@@ -1297,7 +1490,7 @@ fn raw_function_reads_the_same_holding_register() {
         server.port,
         &[
             "raw",
-            "--addr",
+            "--unit",
             "1",
             "--function",
             "3",
@@ -1316,13 +1509,29 @@ fn every_read_area_address_form_and_decode() {
 
     assert_client_ok(
         port,
-        &["read", "coil", "--addr", "1", "--unit", "0", "--qty", "2"],
+        &[
+            "read",
+            "coil",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
+        ],
         "0        ON",
     );
     assert_client_ok(
         port,
         &[
-            "read", "0xxxx", "--addr", "1", "--unit", "00001", "--qty", "2",
+            "read",
+            "0xxxx",
+            "--unit",
+            "1",
+            "--address",
+            "00001",
+            "--qty",
+            "2",
         ],
         "1        OFF",
     );
@@ -1331,9 +1540,9 @@ fn every_read_area_address_form_and_decode() {
         &[
             "read",
             "discrete-input",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "10001",
             "--qty",
             "2",
@@ -1342,7 +1551,14 @@ fn every_read_area_address_form_and_decode() {
     );
     assert_client_ok(
         port,
-        &["read", "input-register", "--addr", "1", "--unit", "30001"],
+        &[
+            "read",
+            "input-register",
+            "--unit",
+            "1",
+            "--address",
+            "30001",
+        ],
         "0        42",
     );
     assert_client_ok(
@@ -1350,9 +1566,9 @@ fn every_read_area_address_form_and_decode() {
         &[
             "read",
             "holding-register",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "40001",
             "--qty",
             "2",
@@ -1361,7 +1577,7 @@ fn every_read_area_address_form_and_decode() {
     );
     assert_client_ok(
         port,
-        &["read", "4xxxx", "--addr", "1", "--unit", "0x0"],
+        &["read", "4xxxx", "--unit", "1", "--address", "0x0"],
         "0        1234",
     );
 
@@ -1370,9 +1586,9 @@ fn every_read_area_address_form_and_decode() {
         &[
             "read",
             "coil",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--notation",
             "modicon",
@@ -1384,9 +1600,9 @@ fn every_read_area_address_form_and_decode() {
         &[
             "read",
             "discrete",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--notation",
             "modicon",
@@ -1398,9 +1614,9 @@ fn every_read_area_address_form_and_decode() {
         &[
             "read",
             "input",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--notation",
             "modicon",
@@ -1411,21 +1627,42 @@ fn every_read_area_address_form_and_decode() {
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--decode", "hex",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--decode",
+            "hex",
         ],
         "0x04D2",
     );
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--decode", "bin",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--decode",
+            "bin",
         ],
         "0000_0100_1101_0010",
     );
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--decode", "i16",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--decode",
+            "i16",
         ],
         "1234",
     );
@@ -1434,9 +1671,9 @@ fn every_read_area_address_form_and_decode() {
         &[
             "read",
             "holding",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--decode",
             "u16",
@@ -1447,43 +1684,96 @@ fn every_read_area_address_form_and_decode() {
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "2", "--decode", "u32",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
+            "--decode",
+            "u32",
         ],
         "80871431",
     );
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "2", "--decode", "u32",
-            "--order", "lsrf",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
+            "--decode",
+            "u32",
+            "--order",
+            "lsrf",
         ],
         "459986",
     );
     assert_client_ok(
         port,
         &[
-            "read", "input", "--addr", "1", "--unit", "0", "--qty", "2", "--decode", "i32",
+            "read",
+            "input",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
+            "--decode",
+            "i32",
         ],
         "2752520",
     );
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "2", "--decode", "f32",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
+            "--decode",
+            "f32",
         ],
         "4.9370788e-36",
     );
     let ansi = client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--decode", "ansi",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--decode",
+            "ansi",
         ],
     );
     assert!(ansi.contains(".\u{d2}"), "{ansi}");
     let wide = client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "2", "--decode", "u64",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
+            "--decode",
+            "u64",
         ],
     );
     assert!(wide.contains("needs 4 registers"), "{wide}");
@@ -1497,39 +1787,62 @@ fn every_write_file_fifo_identity_and_diagnostic() {
     assert_client_ok(
         port,
         &[
-            "write", "coil", "--addr", "1", "--unit", "0", "--value", "0,1",
+            "write",
+            "coil",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "0,1",
         ],
         "Wrote 2 coil",
     );
     assert_client_ok(
         port,
-        &["read", "coil", "--addr", "1", "--unit", "1"],
+        &["read", "coil", "--unit", "1", "--address", "1"],
         "1        ON",
     );
 
     assert_client_ok(
         port,
         &[
-            "write", "holding", "--addr", "1", "--unit", "0", "--value", "11,22",
+            "write",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "11,22",
         ],
         "Wrote 2 holding",
     );
     assert_client_ok(
         port,
-        &["read", "holding", "--addr", "1", "--unit", "1"],
+        &["read", "holding", "--unit", "1", "--address", "1"],
         "1        22",
     );
 
     assert_client_ok(
         port,
         &[
-            "write", "mask", "--addr", "1", "--unit", "1", "--and", "0", "--or", "0x00FF",
+            "write",
+            "mask",
+            "--unit",
+            "1",
+            "--address",
+            "1",
+            "--and",
+            "0",
+            "--or",
+            "0x00FF",
         ],
         "Mask-wrote",
     );
     assert_client_ok(
         port,
-        &["read", "holding", "--addr", "1", "--unit", "1"],
+        &["read", "holding", "--unit", "1", "--address", "1"],
         "1        255",
     );
 
@@ -1537,13 +1850,13 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         port,
         &[
             "read-write",
-            "--addr",
+            "--unit",
             "1",
-            "--read-unit",
+            "--read-address",
             "0",
             "--read-qty",
             "2",
-            "--unit",
+            "--address",
             "0",
             "--value",
             "9,8",
@@ -1555,20 +1868,27 @@ fn every_write_file_fifo_identity_and_diagnostic() {
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "2",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "2",
         ],
         "0        9",
     );
 
     assert_client_ok(
         port,
-        &["write", "file", "--addr", "1", "--group", "4:7:0x1234,2"],
+        &["write", "file", "--unit", "1", "--group", "4:7:0x1234,2"],
         "File 4 record 7",
     );
     let file = client_ok(
         port,
         &[
-            "read", "file", "--addr", "1", "--group", "4:7:2", "--decode", "u16",
+            "read", "file", "--unit", "1", "--group", "4:7:2", "--decode", "u16",
         ],
     );
     assert!(file.contains("4660"), "{file}");
@@ -1577,75 +1897,116 @@ fn every_write_file_fifo_identity_and_diagnostic() {
     assert_client_ok(
         port,
         &[
-            "write", "holding", "--addr", "1", "--unit", "0", "--value", "1",
+            "write",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "1",
         ],
         "Wrote holding",
     );
-    let fifo = client_ok(port, &["read", "fifo", "--addr", "1", "--unit", "0"]);
+    let fifo = client_ok(port, &["read", "fifo", "--unit", "1", "--address", "0"]);
     assert!(fifo.contains("count 1"), "{fifo}");
     assert!(fifo.contains("1        8"), "{fifo}");
 
     assert_client_ok(
         port,
         &[
-            "write", "holding", "--addr", "1", "--unit", "0", "--value", "1,2,3,4",
+            "write",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "1,2,3,4",
         ],
         "Wrote 4 holding",
     );
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "4", "--decode", "u64",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "4",
+            "--decode",
+            "u64",
         ],
         "281483566841860",
     );
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "4", "--decode", "i64",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "4",
+            "--decode",
+            "i64",
         ],
         "281483566841860",
     );
     assert_client_ok(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "4", "--decode", "f64",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "4",
+            "--decode",
+            "f64",
         ],
         "1.390713602454213e-309",
     );
 
-    let status = client_ok(port, &["read", "exception-status", "--addr", "1"]);
+    let status = client_ok(port, &["read", "exception-status", "--unit", "1"]);
     assert!(status.contains("coil 0: OFF"), "{status}");
     assert!(status.contains("coil 1: ON"), "{status}");
 
-    let counter = client_ok(port, &["read", "event-counter", "--addr", "1"]);
+    let counter = client_ok(port, &["read", "event-counter", "--unit", "1"]);
     assert!(counter.contains("ready"), "{counter}");
     assert!(counter.contains("Event count:"), "{counter}");
 
-    let log = client_ok(port, &["read", "event-log", "--addr", "1"]);
+    let log = client_ok(port, &["read", "event-log", "--unit", "1"]);
     assert!(log.contains("receive"), "{log}");
     assert!(log.contains("send"), "{log}");
 
-    let identity = client_ok(port, &["read", "server-id", "--addr", "1"]);
+    let identity = client_ok(port, &["read", "server-id", "--unit", "1"]);
     assert!(identity.contains("Server ID: 1"), "{identity}");
     assert!(identity.contains("ON"), "{identity}");
     assert!(identity.contains("mb-rs"), "{identity}");
 
     let basic = client_ok(
         port,
-        &["read", "device-id", "--addr", "1", "--code", "basic"],
+        &["read", "device-id", "--unit", "1", "--code", "basic"],
     );
     assert!(basic.contains("VendorName"), "{basic}");
     assert!(basic.contains("mb-rs"), "{basic}");
     assert!(basic.contains("0x82"), "{basic}");
     let regular = client_ok(
         port,
-        &["read", "device-id", "--addr", "1", "--code", "regular"],
+        &["read", "device-id", "--unit", "1", "--code", "regular"],
     );
     assert!(regular.contains("VendorUrl"), "{regular}");
     let extended = client_ok(
         port,
-        &["read", "device-id", "--addr", "1", "--code", "extended"],
+        &["read", "device-id", "--unit", "1", "--code", "extended"],
     );
     assert!(extended.contains("0x82"), "{extended}");
     assert!(extended.contains("ModelName"), "{extended}");
@@ -1654,7 +2015,7 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         &[
             "read",
             "device-id",
-            "--addr",
+            "--unit",
             "1",
             "--code",
             "specific",
@@ -1668,7 +2029,7 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         &[
             "read",
             "device-id",
-            "--addr",
+            "--unit",
             "1",
             "--code",
             "specific",
@@ -1682,7 +2043,7 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         port,
         &[
             "diagnostics",
-            "--addr",
+            "--unit",
             "1",
             "--sub",
             "return-query",
@@ -1693,14 +2054,14 @@ fn every_write_file_fifo_identity_and_diagnostic() {
     );
     assert_client_ok(
         port,
-        &["diagnostics", "--addr", "1", "--sub", "echo", "--data", "7"],
+        &["diagnostics", "--unit", "1", "--sub", "echo", "--data", "7"],
         "return query data",
     );
     assert_client_ok(
         port,
         &[
             "diagnostics",
-            "--addr",
+            "--unit",
             "1",
             "--sub",
             "diagnostic-register",
@@ -1713,7 +2074,7 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         port,
         &[
             "diagnostics",
-            "--addr",
+            "--unit",
             "1",
             "--sub",
             "ascii-delimiter",
@@ -1737,7 +2098,7 @@ fn every_write_file_fifo_identity_and_diagnostic() {
     ] {
         assert_client_ok(
             port,
-            &["diagnostics", "--addr", "1", "--sub", sub],
+            &["diagnostics", "--unit", "1", "--sub", sub],
             "Diagnostics",
         );
     }
@@ -1746,7 +2107,7 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         port,
         &[
             "diagnostics",
-            "--addr",
+            "--unit",
             "1",
             "--sub",
             "listen-only",
@@ -1760,9 +2121,9 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         &[
             "read",
             "holding",
-            "--addr",
-            "1",
             "--unit",
+            "1",
+            "--address",
             "0",
             "--response-timeout",
             "1",
@@ -1773,7 +2134,7 @@ fn every_write_file_fifo_identity_and_diagnostic() {
         port,
         &[
             "diagnostics",
-            "--addr",
+            "--unit",
             "1",
             "--sub",
             "restart",
@@ -1784,20 +2145,20 @@ fn every_write_file_fifo_identity_and_diagnostic() {
     );
     assert_client_ok(
         port,
-        &["read", "holding", "--addr", "1", "--unit", "0"],
+        &["read", "holding", "--unit", "1", "--address", "0"],
         "0        1",
     );
 
     assert_client_err(
         port,
-        &["raw", "--addr", "1", "--function", "65"],
+        &["raw", "--unit", "1", "--function", "65"],
         "IllegalFunction",
     );
     assert_client_err(
         port,
         &[
             "raw",
-            "--addr",
+            "--unit",
             "1",
             "--function",
             "3",
@@ -1809,21 +2170,42 @@ fn every_write_file_fifo_identity_and_diagnostic() {
     assert_client_err(
         port,
         &[
-            "write", "discrete", "--addr", "1", "--unit", "0", "--value", "1",
+            "write",
+            "discrete",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "1",
         ],
         "read-only",
     );
     assert_client_err(
         port,
         &[
-            "write", "input", "--addr", "1", "--unit", "0", "--value", "1",
+            "write",
+            "input",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--value",
+            "1",
         ],
         "read-only",
     );
     assert_client_err(
         port,
         &[
-            "read", "holding", "--addr", "1", "--unit", "0", "--qty", "0",
+            "read",
+            "holding",
+            "--unit",
+            "1",
+            "--address",
+            "0",
+            "--qty",
+            "0",
         ],
         "1-125",
     );
@@ -1881,25 +2263,28 @@ fn validation_errors_name_the_limit_before_connecting() {
         (&["read", "holding", "--qty", "0"], "1-125"),
         (&["read", "holding", "--qty", "-1"], "1-125"),
         (&["read", "coil", "--qty", "2001"], "1-2000"),
-        (&["read", "holding", "--unit", "30001"], "an input register"),
-        (&["read", "holding", "--unit", "465537"], "1-65536"),
-        (&["read", "holding", "--unit", "-1"], "0-65535"),
         (
-            &["write", "holding", "--unit", "0", "--value", "0xGG"],
+            &["read", "holding", "--address", "30001"],
+            "an input register",
+        ),
+        (&["read", "holding", "--address", "465537"], "1-65536"),
+        (&["read", "holding", "--address", "-1"], "0-65535"),
+        (
+            &["write", "holding", "--address", "0", "--value", "0xGG"],
             "hexadecimal value",
         ),
         (&["diagnostics", "--sub", "nope"], "sub-function"),
         (&["read", "file", "--group", "0:0:1"], "1-65535"),
         (&["read", "file", "--group", "1:10000:1"], "0x270F"),
         (&["read", "holding", "--interval", "-1"], "milliseconds"),
-        (&["read", "holding", "--addr", "-1"], "0-255"),
-        (&["read", "holding", "--addr", "256"], "0-255"),
+        (&["read", "holding", "--unit", "-1"], "0-255"),
+        (&["read", "holding", "--unit", "256"], "0-255"),
         (
-            &["write", "discrete", "--unit", "0", "--value", "1"],
+            &["write", "discrete", "--address", "0", "--value", "1"],
             "read-only",
         ),
         (
-            &["write", "input", "--unit", "0", "--value", "1"],
+            &["write", "input", "--address", "0", "--value", "1"],
             "read-only",
         ),
         (
@@ -1908,7 +2293,7 @@ fn validation_errors_name_the_limit_before_connecting() {
                 "holding",
                 "--ip",
                 "127.0.0.1",
-                "--unit",
+                "--address",
                 "0",
                 "--order",
                 "lsrf",
@@ -1923,7 +2308,7 @@ fn validation_errors_name_the_limit_before_connecting() {
                 "holding",
                 "--ip",
                 "127.0.0.1",
-                "--unit",
+                "--address",
                 "0",
                 "--swap-bytes",
                 "--response-timeout",
@@ -1932,7 +2317,7 @@ fn validation_errors_name_the_limit_before_connecting() {
             "--swap-bytes requires --decode",
         ),
         (
-            &["--ip", "127.0.0.1", "read", "holding", "--unit", "0"],
+            &["--ip", "127.0.0.1", "read", "holding", "--address", "0"],
             "after the command",
         ),
     ];
@@ -2038,7 +2423,7 @@ mod serial {
     fn a_longer_frame_gap_delays_the_reply() {
         let line = Line::with(&["--frame-gap-us", "300000"]);
         let started = Instant::now();
-        let read = ["read", "holding", "--unit", "0", "--addr", "1"];
+        let read = ["read", "holding", "--address", "0", "--unit", "1"];
         expect_ok(&line.client(&read));
         assert!(started.elapsed() >= Duration::from_millis(300));
         expect_server_rejects(&["--frame-gap-us", "5000"], "--device");
@@ -2054,13 +2439,20 @@ mod serial {
         check_every_public_function(|args| line.client(&[args, &["--ascii"]].concat()));
 
         let write = [
-            "write", "holding", "--unit", "0", "--value", "77", "--ascii", "--addr",
+            "write",
+            "holding",
+            "--address",
+            "0",
+            "--value",
+            "77",
+            "--ascii",
+            "--unit",
         ];
         let text = expect_ok(&line.client(&[&write[..], &["0"]].concat()));
         assert!(text.contains("not confirmed"), "{text}");
 
         let ascii = [
-            "--addr",
+            "--unit",
             "1",
             "--ascii",
             "--response-timeout",
@@ -2076,7 +2468,7 @@ mod serial {
             "0x2100",
         ];
         expect_ok(&line.client(&[&change[..], &ascii].concat()));
-        let read = ["read", "holding", "--unit", "0", "-v"];
+        let read = ["read", "holding", "--address", "0", "-v"];
         expect_no_response(&line.client(&[&read[..], &ascii].concat()));
         let bang = ["--ascii-delimiter", "0x21"];
         let output = line.client(&[&read[..], &ascii, &bang].concat());
@@ -2158,16 +2550,23 @@ mod serial {
     fn a_broadcast_write_succeeds_and_a_broadcast_read_is_refused() {
         let line = Line::start();
         let write = [
-            "write", "holding", "--unit", "0", "--value", "77", "--addr", "0",
+            "write",
+            "holding",
+            "--address",
+            "0",
+            "--value",
+            "77",
+            "--unit",
+            "0",
         ];
         let text = expect_ok(&line.client(&write));
         assert!(text.contains("not confirmed"), "{text}");
-        let read = expect_ok(&line.client(&["read", "holding", "--unit", "0", "--addr", "1"]));
+        let read = expect_ok(&line.client(&["read", "holding", "--address", "0", "--unit", "1"]));
         assert!(read.contains("0        77"), "{read}");
 
-        let refused = line.client(&["read", "holding", "--unit", "0", "--addr", "0"]);
+        let refused = line.client(&["read", "holding", "--address", "0", "--unit", "0"]);
         assert!(stderr(&refused).contains("writes only"), "{refused:?}");
-        let missing = line.client(&["read", "holding", "--unit", "0"]);
-        assert!(stderr(&missing).contains("requires --addr"), "{missing:?}");
+        let missing = line.client(&["read", "holding", "--address", "0"]);
+        assert!(stderr(&missing).contains("requires --unit"), "{missing:?}");
     }
 }

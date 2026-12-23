@@ -1,6 +1,6 @@
 [package]
 name = "mb-rs"
-version = "1.2.5"
+version = "1.2.6"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["alfred-hong <alfred.hong.learn@gmail.com>"]

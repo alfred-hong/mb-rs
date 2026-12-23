@@ -88,7 +88,7 @@ fn test_read_area_names_are_singular() {
             "coils",
             "--ip",
             "127.0.0.1",
-            "--unit",
+            "--address",
             "0"
         ])
         .is_err()
@@ -100,7 +100,7 @@ fn test_read_area_names_are_singular() {
             "coil",
             "--ip",
             "127.0.0.1",
-            "--unit",
+            "--address",
             "0"
         ])
         .is_ok()
@@ -115,7 +115,7 @@ fn addresses_accept_hex_and_area_references() {
         "holding-register",
         "--ip",
         "127.0.0.1",
-        "--unit",
+        "--address",
         "40100",
     ])
     .unwrap();
@@ -132,7 +132,7 @@ fn addresses_accept_hex_and_area_references() {
         "0xxxx",
         "--ip",
         "127.0.0.1",
-        "--unit",
+        "--address",
         "0x10",
     ])
     .unwrap();
@@ -150,13 +150,58 @@ fn addresses_accept_hex_and_area_references() {
             "coil",
             "--ip",
             "127.0.0.1",
-            "--unit",
+            "--address",
             "40001",
         ])
         .is_err()
     );
     assert!(Cli::try_parse_from(["mb_client", "write", "discrete"]).is_ok());
     assert!(Cli::try_parse_from(["mb_client", "write", "input-register"]).is_ok());
+}
+
+#[test]
+fn device_and_register_address_aliases_set_the_same_fields() {
+    for device in ["--unit", "--slave_id", "--unit_id", "--device_address"] {
+        for register in ["--address", "--register_address"] {
+            let args = [
+                "mb_client",
+                "read",
+                "holding",
+                "--ip",
+                "127.0.0.1",
+                device,
+                "7",
+                register,
+                "40003",
+            ];
+            match Cli::try_parse_from(args).unwrap().cmd {
+                Command::Read {
+                    area: ReadArea::Holding { start, common, .. },
+                } => assert_eq!((common.unit, start), (Some(7), 2)),
+                other => panic!("expected holding read, got {other:?}"),
+            }
+        }
+    }
+    for read in ["--read-address", "--read_register_address"] {
+        let args = [
+            "mb_client",
+            "read-write",
+            "--ip",
+            "127.0.0.1",
+            read,
+            "5",
+            "--register_address",
+            "6",
+            "--value",
+            "1",
+        ];
+        match Cli::try_parse_from(args).unwrap().cmd {
+            Command::ReadWrite {
+                read_addr, start, ..
+            } => assert_eq!((read_addr, start), (5, 6)),
+            other => panic!("expected read-write, got {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -167,9 +212,9 @@ fn decode_flags_select_format_order_and_byte_swap() {
         "input",
         "--ip",
         "127.0.0.1",
-        "--modbus_address",
-        "3",
         "--unit",
+        "3",
+        "--address",
         "0",
         "--qty",
         "4",
@@ -209,7 +254,7 @@ fn read_timeout(args: &[&str]) -> Option<i64> {
         "holding",
         "--ip",
         "127.0.0.1",
-        "--unit",
+        "--address",
         "0",
     ];
     command.extend_from_slice(args);
@@ -238,7 +283,7 @@ fn scan_flags_default_to_one_second_and_pdu_addresses() {
         "holding",
         "--ip",
         "127.0.0.1",
-        "--unit",
+        "--address",
         "0",
         "--interval",
         "250",

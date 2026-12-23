@@ -1,0 +1,21 @@
+// NAME, NODE, FUNCTION, ADDRESS, LENGTH, DATA, CONTROL CODE
+// Every line passes against a server started with server-map.csv
+Read coils 1-4,1,1,1,4,0xD,T
+Read discrete inputs,1,2,1,8,0,T
+Read holding 1-3,1,3,1,3,1234,\
+,5678,42,,,,T
+Read float at 11,1,3,11,2,23.5,T
+Read input 1-2,1,4,1,2,250,\
+,615,,,,,T
+Write one coil,1,5,21,1,1,T
+Write one register,1,6,21,1,99,T
+Write coils,1,15,31,20,0xAAAAA,T
+Read coils back,1,1,31,20,0xAAAAA,T
+Write floats,1,16,31,4,1.5,\
+,2.25,,,,,T
+Read floats back,1,3,31,4,1.5,\
+,2.25,,,,,T
+Address outside the map,1,3,20001,1,0,2
+Too many registers,1,3,1,126,0,3
+Unknown station,73,1,1,1,0,R
+end

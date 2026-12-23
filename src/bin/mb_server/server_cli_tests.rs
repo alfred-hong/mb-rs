@@ -9,7 +9,7 @@ fn parses_unit_timeout_and_verbose() {
         "mb_server",
         "--ip",
         "127.0.0.1",
-        "--modbus_address",
+        "--unit",
         "7",
         "--timeout",
         "12",
@@ -26,8 +26,19 @@ fn parses_unit_timeout_and_verbose() {
 
 #[test]
 fn repeats_station_ids_and_rejects_broadcast() {
-    let cli = Cli::try_parse_from(["mb_server", "--modbus_address", "1", "--addr", "2"]).unwrap();
-    assert_eq!(served_stations(&cli.units).unwrap(), vec![1, 2]);
+    let cli = Cli::try_parse_from([
+        "mb_server",
+        "--unit",
+        "1",
+        "--slave_id",
+        "2",
+        "--unit_id",
+        "3",
+        "--device_address",
+        "4",
+    ])
+    .unwrap();
+    assert_eq!(served_stations(&cli.units).unwrap(), vec![1, 2, 3, 4]);
     assert_eq!(served_stations(&[]).unwrap(), vec![1]);
     assert!(served_stations(&[0]).is_err());
 }
