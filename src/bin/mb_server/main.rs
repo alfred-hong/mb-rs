@@ -17,7 +17,7 @@ use clap::{CommandFactory, Parser};
 use cli::{Cli, Command, forced_fault, served_stations};
 use runtime::{ModbusData, ServerListen, ServerRuntime, server_listen};
 use serial::SerialSettings;
-use serve::{run_rtu_over_tcp_server, run_rtu_server, run_tcp_server};
+use serve::{open_serial, run_rtu_over_tcp_server, run_rtu_server, run_tcp_server};
 use snapshot::{load_file, save_file};
 
 #[tokio::main]
@@ -46,13 +46,13 @@ async fn main() -> anyhow::Result<()> {
     let runtime = ServerRuntime {
         units: stations,
         verbose: cli.verbose,
-        timeout_secs: cli.timeout,
         idle: (cli.idle_timeout > 0).then(|| Duration::from_secs(cli.idle_timeout)),
         delay: Duration::from_millis(cli.delay_ms.unwrap_or(0)),
         forced,
         silence_writes: cli.silence_writes,
     };
     let served = data.clone();
+    let on_serial_line = matches!(listen, ServerListen::Rtu(_));
     let result = match listen {
         ServerListen::Tcp(ip_addr) => {
             println!("Starting Modbus TCP server on {ip_addr}:{}", cli.port);
@@ -67,16 +67,13 @@ async fn main() -> anyhow::Result<()> {
         }
         ServerListen::Rtu(device_path) => {
             println!("Starting Modbus RTU server on {}", device_path.display());
-            run_rtu_server(
-                &device_path,
-                SerialSettings::new(cli.baud, cli.parity, cli.stop_bits, cli.data_bits),
-                runtime,
-                served,
-            )
-            .await
+            let settings = SerialSettings::new(cli.baud, cli.parity, cli.stop_bits, cli.data_bits);
+            let serial = open_serial(&device_path, settings, cli.timeout).await?;
+            run_rtu_server(serial, &device_path, settings, runtime, served).await
         }
     };
-    if result.is_ok()
+    // A serial port that fails after it was opened may already have taken writes.
+    if (result.is_ok() || on_serial_line)
         && let Some(path) = &cli.csv
     {
         let guard = data.read().await;

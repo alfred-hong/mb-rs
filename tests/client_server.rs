@@ -1438,7 +1438,9 @@ fn validation_errors_name_the_limit_before_connecting() {
 mod serial {
     use super::*;
     use serialport::{SerialPort, TTYPort};
+    use std::fs::File;
     use std::io::{Read, Write};
+    use std::os::fd::{AsRawFd, BorrowedFd};
 
     struct Line {
         server: Child,
@@ -1568,6 +1570,51 @@ mod serial {
         }
         let unknown = line.client(&["raw", "--function", "65", "--addr", "1"]);
         assert!(stderr(&unknown).contains("IllegalFunction"), "{unknown:?}");
+    }
+
+    #[test]
+    fn a_failed_serial_port_ends_the_server_and_keeps_its_writes() {
+        let (pair_master, slave) = TTYPort::pair().expect("pseudo-terminal");
+        // The server would inherit the original master and keep the line open. A std copy is
+        // closed when a child process starts.
+        let master = unsafe { BorrowedFd::borrow_raw(pair_master.as_raw_fd()) };
+        let mut master = File::from(master.try_clone_to_owned().unwrap());
+        drop(pair_master);
+        let csv = std::env::temp_dir().join(format!("mb-rs-unplug-{}.csv", std::process::id()));
+        std::fs::write(&csv, SNAPSHOT).unwrap();
+        let mut server = Command::new(env!("CARGO_BIN_EXE_mb_server"))
+            .args(["--device", &slave.name().unwrap()])
+            .args(["--csv", csv.to_str().unwrap()])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn mb_server");
+        let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+        assert!(lines.any(|line| line.is_ok_and(|line| line.contains("listening"))));
+
+        // FC 06 writes 7 to register 2, and the reply is an echo.
+        let write = [0x01, 0x06, 0x00, 0x02, 0x00, 0x07, 0x69, 0xC8];
+        let mut echo = [0u8; 8];
+        master.write_all(&write).unwrap();
+        master.read_exact(&mut echo).unwrap();
+        assert_eq!(echo, write);
+        drop((master, slave));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = server.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = server.kill();
+                panic!("mb_server kept running after its serial port failed");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(!status.success());
+        let saved = std::fs::read_to_string(&csv).unwrap();
+        let _ = std::fs::remove_file(&csv);
+        assert!(saved.contains("holding,2,7\n"));
     }
 
     #[test]

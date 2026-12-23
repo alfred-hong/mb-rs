@@ -26,7 +26,6 @@ fn service(data: &Shared) -> ModbusService {
     let runtime = ServerRuntime {
         units: vec![1, 2],
         verbose: false,
-        timeout_secs: 5,
         idle: None,
         delay: Duration::ZERO,
         forced: None,

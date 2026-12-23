@@ -10,8 +10,6 @@ use tokio_modbus::prelude::*;
 pub struct ServerRuntime {
     pub units: Vec<u8>,
     pub verbose: bool,
-    /// Limit for opening the serial port.
-    pub timeout_secs: u64,
     /// Close a TCP connection after this much silence. `None` keeps it open.
     pub idle: Option<Duration>,
     pub delay: Duration,

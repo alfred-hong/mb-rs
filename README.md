@@ -302,7 +302,7 @@ Each memory count is 0-65535. The defaults are 10000.
 
 Each start without a restored snapshot draws a new set of those integers. Discrete inputs stay OFF. A client write to a coil or holding register replaces that value until another write. Input registers and discrete inputs stay read-only.
 
-`--csv <FILE>` loads `area,address,value` rows before serving. The first non-empty line must be that header. Later empty lines are skipped. `area` is `coil`, `holding`, or `input`, case-insensitive on load and lowercase when the file is rewritten. `address` uses the same forms as the client. A register value is decimal digits only, 0-65535, with no `0x` prefix. A coil value is exactly `0` or `1`. The last row for an address wins. A clean stop, including Ctrl+C, rewrites the file with every address in those three areas. A forced kill does not rewrite it. If binding or opening the port fails, the file is left unchanged.
+`--csv <FILE>` loads `area,address,value` rows before serving. The first non-empty line must be that header. Later empty lines are skipped. `area` is `coil`, `holding`, or `input`, case-insensitive on load and lowercase when the file is rewritten. `address` uses the same forms as the client. A register value is decimal digits only, 0-65535, with no `0x` prefix. A coil value is exactly `0` or `1`. The last row for an address wins. A clean stop, including Ctrl+C, rewrites the file with every address in those three areas. A serial port that fails while serving also rewrites it. A forced kill does not. If binding or opening the port fails, the file is left unchanged.
 
 ```csv
 area,address,value
@@ -375,6 +375,10 @@ Known limits:
 - **Read-only areas.** Writing discrete inputs or input registers stops before a connection is opened.
 - **Area mismatch.** A `0XXXX` / `1XXXX` / `3XXXX` / `4XXXX` reference is rejected when its prefix belongs to another command.
 - **Connection failures.** Network and serial-port errors include the system detail.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Origin
 

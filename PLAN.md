@@ -132,7 +132,7 @@
 - [x] Remove the unused parsers and `#![allow(dead_code)]` from `mb_server/address.rs`. The duplicate file-group test went with them, so the suite is 112 tests
 - [x] Keep `*.pdf` out of the crate, and delete the empty `justfile`
 - [x] Compare both READMEs, and correct the Chinese sentence about unwritten file records
-- [ ] Add license files. `Cargo.toml` declares `MIT OR Apache-2.0`, but the repository has no license text
+- [x] Add the MIT license text, and declare `MIT` in `Cargo.toml`
 - [ ] Raise the version before the next release. 1.2.5 is already published
 
 ### 2026-12-24 upgrade
@@ -381,6 +381,10 @@ tokio-modbus 0.17.0 closes the stream when a request does not decode, and its co
 - [x] Rerun the raw-frame probes in debug and release builds
 - [x] `cargo test`, clippy, rustfmt, and `cargo audit`
 - [x] Update `README.md` and `README-zh.md` in the same edit as each CLI change
+
+### Follow-up check
+- [x] RTU over TCP recovers after a bad CRC, noise, and malformed requests
+- [x] A serial port that fails while serving saves the CSV snapshot before the process ends
 
 ### Notes
 - FC 07, 08, 11, 12, and 17 are marked serial-line only. The server still answers them on TCP, because the specification does not say TCP must reject them.

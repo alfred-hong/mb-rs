@@ -14,6 +14,7 @@ use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::RwLock;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
+use tokio_serial::SerialStream;
 
 /// Transaction id, protocol id, and length.
 const MBAP_PREFIX: usize = 6;
@@ -314,20 +315,19 @@ where
     Ok(())
 }
 
-pub async fn run_rtu_server(
+pub async fn open_serial(
     device_path: &Path,
     settings: SerialSettings,
-    runtime: ServerRuntime,
-    data: Arc<RwLock<ModbusData>>,
-) -> anyhow::Result<()> {
+    timeout_secs: u64,
+) -> anyhow::Result<SerialStream> {
     println!("Serial Configuration:");
     println!("  Baud Rate: {}", settings.baud);
     println!("  Parity: {:?}", settings.parity);
     println!("  Stop Bits: {:?}", settings.stop_bits);
     println!("  Data Bits: {:?}", settings.data_bits);
 
-    let opened = timeout(Duration::from_secs(runtime.timeout_secs), async {
-        tokio_serial::SerialStream::open(&settings.builder(device_path))
+    let opened = timeout(Duration::from_secs(timeout_secs), async {
+        SerialStream::open(&settings.builder(device_path))
     })
     .await;
     let mut serial = match opened {
@@ -343,7 +343,7 @@ pub async fn run_rtu_server(
             eprintln!(
                 "Opening {} timed out after {} seconds",
                 device_path.display(),
-                runtime.timeout_secs
+                timeout_secs
             );
             return Err(anyhow::anyhow!("Connection timeout"));
         }
@@ -353,7 +353,17 @@ pub async fn run_rtu_server(
     if let Err(err) = serial.set_exclusive(false) {
         println!("Warning: Could not disable exclusive access: {err}");
     }
+    Ok(serial)
+}
 
+/// Answer requests on an open serial port until Ctrl+C, or until the port fails.
+pub async fn run_rtu_server(
+    mut serial: SerialStream,
+    device_path: &Path,
+    settings: SerialSettings,
+    runtime: ServerRuntime,
+    data: Arc<RwLock<ModbusData>>,
+) -> anyhow::Result<()> {
     let service = ModbusService::new(data, &runtime);
     let timing = RtuTiming::serial(frame_gap(settings.baud, settings.bits_per_character()));
     println!("Modbus RTU server listening on {}", device_path.display());

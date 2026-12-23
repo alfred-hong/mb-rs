@@ -12,7 +12,6 @@ fn runtime(units: &[u8]) -> ServerRuntime {
     ServerRuntime {
         units: units.to_vec(),
         verbose: false,
-        timeout_secs: 5,
         idle: None,
         delay: Duration::ZERO,
         forced: None,
