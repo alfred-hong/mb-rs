@@ -76,11 +76,11 @@ async fn main() -> anyhow::Result<()> {
             .await
         }
     };
-    if result.is_ok() {
-        if let Some(path) = &cli.csv {
-            let guard = data.read().await;
-            save_file(&guard, path).context("saving the CSV snapshot")?;
-        }
+    if result.is_ok()
+        && let Some(path) = &cli.csv
+    {
+        let guard = data.read().await;
+        save_file(&guard, path).context("saving the CSV snapshot")?;
     }
     result
 }

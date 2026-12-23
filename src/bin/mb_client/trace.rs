@@ -47,12 +47,12 @@ impl<T: AsyncRead + Unpin> AsyncRead for Trace<T> {
         let this = self.get_mut();
         let before = buf.filled().len();
         let result = Pin::new(&mut this.inner).poll_read(cx, buf);
-        if this.enabled {
-            if let Poll::Ready(Ok(())) = &result {
-                let filled = buf.filled();
-                if filled.len() > before {
-                    eprintln!("rx {}", hex_bytes(&filled[before..]));
-                }
+        if this.enabled
+            && let Poll::Ready(Ok(())) = &result
+        {
+            let filled = buf.filled();
+            if filled.len() > before {
+                eprintln!("rx {}", hex_bytes(&filled[before..]));
             }
         }
         result
@@ -67,12 +67,11 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Trace<T> {
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
         let result = Pin::new(&mut this.inner).poll_write(cx, buf);
-        if this.enabled {
-            if let Poll::Ready(Ok(size)) = &result {
-                if *size > 0 {
-                    eprintln!("tx {}", hex_bytes(&buf[..*size]));
-                }
-            }
+        if this.enabled
+            && let Poll::Ready(Ok(size)) = &result
+            && *size > 0
+        {
+            eprintln!("tx {}", hex_bytes(&buf[..*size]));
         }
         result
     }

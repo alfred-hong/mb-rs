@@ -297,10 +297,10 @@ async fn connect_rtu(
     .await
     {
         Ok(Ok(mut serial)) => {
-            if let Err(err) = serial.set_exclusive(false) {
-                if common.verbose {
-                    println!("Warning: Could not disable exclusive access: {err}");
-                }
+            if let Err(err) = serial.set_exclusive(false)
+                && common.verbose
+            {
+                println!("Warning: Could not disable exclusive access: {err}");
             }
             let serial = crate::trace::Trace::new(serial, common.verbose);
             let ctx = client::rtu::attach_slave(serial, Slave(common.unit));

@@ -22,7 +22,7 @@ cd mb-rs
 cargo install --path .
 ```
 
-Rust 1.85 or newer is required. RTU needs a serial port the process can open.
+Rust 1.100.1 or newer is required. RTU needs a serial port the process can open.
 
 Shell completions print a script and exit. The shell is `bash`, `zsh`, `fish`, `powershell`, or `elvish`.
 

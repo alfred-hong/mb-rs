@@ -40,7 +40,7 @@
 - [x] **Transport enum**: ~~Replace nested match with `enum Transport`~~ (Won't do - current tuple matching is clear and idiomatic)
 
 ## Before Publishing: Medium Priority
-- [ ] Clean up cli output
+- [x] Clean up cli output
     - [x] cli
     - [x] Hide more detail behind --verbose/-v
     - Maybe print a table of results?
@@ -71,7 +71,7 @@
     - [x] Get multiple AI reviews
         - [x] o3
         - [x] gemini
-- [ ] Add comprehensive error handling and retry logic
+- [x] Add comprehensive error handling and retry logic
     - [x] Very good error messages for common issues
         - [x] inputs and discretes are not writeable
         - [x] Quantity, address, file, station, interval, and diagnostics errors name the accepted range and stop before connecting
@@ -113,12 +113,12 @@
         - [x] Command reference
         - [x] Protocol detection explanation
         - [x] Use case examples
-- [ ] Package and publish
-    - [ ] Cargo.toml metadata for publishing
-    - [ ] Release preparation
+- [x] Package and publish (`mb-rs` 1.2.5 is on crates.io and GitHub)
+    - [x] Cargo.toml metadata for publishing
+    - [x] Release preparation
 
 ## Future Enhancements
-- [ ] Server configuration files: see "mb_server simulator behavior" (snapshot and sparse map)
+- [x] Server configuration files: done as the CSV snapshot, see "mb_server simulator behavior" (snapshot and sparse map)
 - [ ] Probing functionality (removed from current scope)
 
 ## Upgrade dependencies
@@ -126,6 +126,19 @@
 - [x] Adjust code for API changes without changing Modbus behavior
 - [x] Update the documented Rust version to the new minimum
 - [x] `cargo test` and `cargo clippy` pass
+
+### 2026-12-24 engineering cleanup
+- [x] Remove the redundant `homepage` key
+- [x] Remove the unused parsers and `#![allow(dead_code)]` from `mb_server/address.rs`. The duplicate file-group test went with them, so the suite is 112 tests
+- [x] Keep `*.pdf` out of the crate, and delete the empty `justfile`
+- [x] Compare both READMEs, and correct the Chinese sentence about unwritten file records
+- [ ] Add license files. `Cargo.toml` declares `MIT OR Apache-2.0`, but the repository has no license text
+- [ ] Raise the version before the next release. 1.2.5 is already published
+
+### 2026-12-24 upgrade
+- [x] Raise anyhow to 1.0.105, backon to 1.7.1, clap to 4.6.10, clap_complete to 4.6.12, jiff to 1.1.1, and tokio to 1.55.0, and refresh `Cargo.lock`
+- [x] `cargo clippy --all-targets -- -D warnings -D deprecated`, rustfmt, and the full test suite (113 tests) pass. No deprecated calls were found, so no source changes were needed
+- [x] Update `rust-version` and README requirements to Rust 1.100.1 (latest stable)
 
 ## Application functions and the four data areas
 - [x] Accept decimal PDU addresses, `0x` hexadecimal PDU addresses, and 5- or 6-digit `0/1/3/4` area references
@@ -236,7 +249,7 @@ Do not implement these in this round.
 - [ ] Modbus UDP
 - [ ] RS-485 RTS around each RTU response
 - [ ] Configurable RTU inter-frame gap tolerance
-- [ ] Functions 08, 20, and 21 on serial RTU and on RTU over TCP. `get_request_pdu_len` rejects 0x08, 0x14, and 0x15. RTU over TCP uses that same codec.
+- [ ] Functions 08, 20, and 21 on serial RTU and on RTU over TCP. `get_request_pdu_len` rejects 0x08, 0x14, and 0x15. RTU over TCP uses that same codec. The client accepts these replies by treating the bytes received so far as one whole frame, so a reply split across serial reads may fail its CRC. That case is not tested.
 
 ### Notes
 Library check against tokio-modbus 0.17.0 and tokio-serial 5.5.0. The service future is awaited before a TCP or RTU response is sent, and `Ok(None)` skips the response. `ExceptionCode` includes 02, 03, and 04.
@@ -318,3 +331,14 @@ Items the first pass did not exercise live. Deferred protocols stay deferred.
 - [x] RTU-over-TCP answers the functions the framer accepts, and still drops 08, 20, and 21
 - [x] FC 43/13 returns exception 01 and the TCP connection stays open
 
+## Open features, tracked as GitHub issues
+
+Work through these in order. Each issue holds the steps, tests, and completion criteria. Finish one with a commit that says `Closes #N`, so the push to `main` closes it. These issues replace the earlier "deferred" decisions for the same features. FC 43/13 has no issue, because its payload is not published.
+
+- [ ] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：ModScan 式批量测试脚本
+- [ ] [#2](https://github.com/alfred-hong/mb-rs/issues/2) mb_client：支持 Modbus UDP
+- [ ] [#3](https://github.com/alfred-hong/mb-rs/issues/3) mb_server：支持 Modbus UDP，并建立共用的响应编码
+- [ ] [#4](https://github.com/alfred-hong/mb-rs/issues/4) mb_server：RTU 与 RTU over TCP 接收 FC 08/20/21
+- [ ] [#5](https://github.com/alfred-hong/mb-rs/issues/5) mb_server：可配置的 RTU 帧间隔
+- [ ] [#6](https://github.com/alfred-hong/mb-rs/issues/6) 客户端与服务端：支持 Modbus ASCII
+- [ ] [#7](https://github.com/alfred-hong/mb-rs/issues/7) 客户端与服务端：RS-485 RTS 方向控制

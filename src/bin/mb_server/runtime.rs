@@ -104,10 +104,10 @@ where
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        if let Some(idle) = this.idle.as_mut() {
-            if idle.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(Ok(()));
-            }
+        if let Some(idle) = this.idle.as_mut()
+            && idle.as_mut().poll(cx).is_ready()
+        {
+            return Poll::Ready(Ok(()));
         }
 
         let filled = buf.filled().len();

@@ -527,7 +527,7 @@ fn counted_tail(data: &[u8], function: u8) -> anyhow::Result<&[u8]> {
 }
 
 fn words_from(bytes: &[u8]) -> anyhow::Result<Vec<u16>> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         anyhow::bail!("register data must be a whole number of words");
     }
     Ok(bytes
@@ -654,7 +654,7 @@ fn write_file_read(
         }
         let reference = bytes[offset + 1];
         let data = &bytes[offset + 2..offset + 1 + sub_len];
-        if data.len() % 2 != 0 {
+        if !data.len().is_multiple_of(2) {
             anyhow::bail!("file record data is not a whole number of registers");
         }
         let values: Vec<u16> = data

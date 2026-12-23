@@ -1,5 +1,4 @@
-//! Address parsing for this command. The client copy uses every parser; this copy keeps the same text.
-#![allow(dead_code)]
+//! Address parsing for the CSV snapshot. The client has its own copy with the command-line parsers.
 
 /// One of the four Modbus data tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,21 +57,8 @@ pub fn parse_address(text: &str, area: Area) -> Result<u16, String> {
     parse_decimal_u16(text)
 }
 
-/// Parse a 16-bit word as decimal or `0x` hexadecimal.
-pub fn parse_word(text: &str) -> Result<u16, String> {
-    let text = text.trim();
-    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        return parse_hex_u16(hex, text);
-    }
-    parse_decimal_u16(text)
-}
-
 pub fn parse_coil_address(text: &str) -> Result<u16, String> {
     parse_address(text, Area::Coil)
-}
-
-pub fn parse_discrete_address(text: &str) -> Result<u16, String> {
-    parse_address(text, Area::Discrete)
 }
 
 pub fn parse_input_address(text: &str) -> Result<u16, String> {
@@ -81,120 +67,6 @@ pub fn parse_input_address(text: &str) -> Result<u16, String> {
 
 pub fn parse_holding_address(text: &str) -> Result<u16, String> {
     parse_address(text, Area::Holding)
-}
-
-/// One `FILE:RECORD:LENGTH` group for function 20.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileReadGroup {
-    pub file: u16,
-    pub record: u16,
-    pub length: u16,
-}
-
-/// One `FILE:RECORD:v1,v2,...` group for function 21.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileWriteGroup {
-    pub file: u16,
-    pub record: u16,
-    pub values: Vec<u16>,
-}
-
-/// Parse a diagnostics sub-function name or a decimal/`0x` number.
-pub fn parse_diagnostic_sub(text: &str) -> Result<u16, String> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "return-query" | "echo" => Ok(0x0000),
-        "restart" => Ok(0x0001),
-        "diagnostic-register" => Ok(0x0002),
-        "ascii-delimiter" => Ok(0x0003),
-        "listen-only" => Ok(0x0004),
-        "clear-counters" => Ok(0x000A),
-        "bus-messages" => Ok(0x000B),
-        "bus-comm-errors" => Ok(0x000C),
-        "bus-exceptions" => Ok(0x000D),
-        "server-messages" => Ok(0x000E),
-        "server-no-response" => Ok(0x000F),
-        "server-nak" => Ok(0x0010),
-        "server-busy" => Ok(0x0011),
-        "bus-overrun" => Ok(0x0012),
-        "clear-overrun" => Ok(0x0014),
-        _ => parse_word(text).map_err(|err| {
-            let numeric = text.starts_with("0x")
-                || text.starts_with("0X")
-                || text.bytes().all(|byte| byte.is_ascii_digit());
-            if numeric {
-                err
-            } else {
-                format!(
-                    "unknown diagnostics sub-function '{text}': use a name such as return-query or listen-only, or a decimal or 0x number"
-                )
-            }
-        }),
-    }
-}
-
-/// Parse `FILE:RECORD:LENGTH`.
-pub fn parse_file_read_group(text: &str) -> Result<FileReadGroup, String> {
-    let [file, record, length] = split_group(text)?;
-    let length = parse_word(length)?;
-    if length == 0 {
-        return Err("file record length must be at least 1".to_string());
-    }
-    let file = parse_word(file)?;
-    let record = parse_word(record)?;
-    check_file_span(file, record, u32::from(length))?;
-    Ok(FileReadGroup {
-        file,
-        record,
-        length,
-    })
-}
-
-/// Parse `FILE:RECORD:v1,v2,...`.
-pub fn parse_file_write_group(text: &str) -> Result<FileWriteGroup, String> {
-    let [file, record, values] = split_group(text)?;
-    if values.is_empty() {
-        return Err(format!("file write group '{text}' has no values"));
-    }
-    let values = values
-        .split(',')
-        .map(parse_word)
-        .collect::<Result<Vec<_>, _>>()?;
-    let file = parse_word(file)?;
-    let record = parse_word(record)?;
-    let count = u32::try_from(values.len()).unwrap_or(u32::MAX);
-    check_file_span(file, record, count)?;
-    Ok(FileWriteGroup {
-        file,
-        record,
-        values,
-    })
-}
-
-/// File numbers are 1-based. Records run from 0 through 0x270F, including the span of `count`.
-fn check_file_span(file: u16, record: u16, count: u32) -> Result<(), String> {
-    const MAX_FILE_RECORD: u16 = 0x270F;
-    if file == 0 {
-        return Err("file number must be 1-65535".to_string());
-    }
-    if record > MAX_FILE_RECORD {
-        return Err(format!("file record {record} is outside 0-9999 (0x270F)"));
-    }
-    if u32::from(record) + count > u32::from(MAX_FILE_RECORD) + 1 {
-        return Err(format!(
-            "file record {record} length {count} goes past record 9999 (0x270F)"
-        ));
-    }
-    Ok(())
-}
-
-fn split_group(text: &str) -> Result<[&str; 3], String> {
-    let parts: Vec<&str> = text.trim().splitn(3, ':').collect();
-    let [file, record, rest] = parts.as_slice() else {
-        return Err(format!(
-            "invalid file group '{text}': use FILE:RECORD:LENGTH or FILE:RECORD:v1,v2"
-        ));
-    };
-    Ok([file, record, rest])
 }
 
 fn parse_area_reference(text: &str, expected: Area) -> Result<Option<u16>, String> {
@@ -268,7 +140,6 @@ mod tests {
         assert_eq!(parse_address("100", Area::Holding).unwrap(), 100);
         assert_eq!(parse_address("0x10", Area::Coil).unwrap(), 16);
         assert_eq!(parse_address("0X00FF", Area::Input).unwrap(), 255);
-        assert_eq!(parse_word("0x2A").unwrap(), 42);
     }
 
     #[test]
@@ -293,24 +164,6 @@ mod tests {
     fn zero_offset_falls_through_to_a_decimal_pdu() {
         assert_eq!(parse_address("40000", Area::Holding).unwrap(), 40000);
         assert_eq!(parse_address("10000", Area::Discrete).unwrap(), 10000);
-    }
-
-    #[test]
-    fn file_groups_and_diagnostic_names() {
-        let read = parse_file_read_group("4:0x0001:2").unwrap();
-        assert_eq!(read.file, 4);
-        assert_eq!(read.record, 1);
-        assert_eq!(read.length, 2);
-        let write = parse_file_write_group("4:7:0x1234,2").unwrap();
-        assert_eq!(write.values, vec![0x1234, 2]);
-        assert_eq!(parse_diagnostic_sub("listen-only").unwrap(), 4);
-        assert_eq!(parse_diagnostic_sub("0x0A").unwrap(), 10);
-        let unknown = parse_diagnostic_sub("nope").unwrap_err();
-        assert!(unknown.contains("sub-function"));
-        let file = parse_file_read_group("0:0:1").unwrap_err();
-        assert!(file.contains("1-65535"));
-        let record = parse_file_read_group("1:10000:1").unwrap_err();
-        assert!(record.contains("0x270F"));
     }
 
     #[test]
