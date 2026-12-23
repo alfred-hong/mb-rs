@@ -1,6 +1,6 @@
 # mb-rs
 
-Modbus TCP 与 RTU 客户端和内存服务器。一个包同时安装 `mb_client` 和 `mb_server`。基于 [tokio-modbus](https://github.com/slowtec/tokio-modbus)。
+Modbus TCP、UDP 与 RTU 客户端和内存服务器。一个包同时安装 `mb_client` 和 `mb_server`。基于 [tokio-modbus](https://github.com/slowtec/tokio-modbus)。
 
 https://github.com/alfred-hong/mb-rs
 
@@ -70,8 +70,9 @@ mb_server completions bash
 
 | 参数 | 含义 |
 | --- | --- |
-| `--ip <address>` | TCP 对端 |
-| `--port <port>` | TCP 端口，默认 502 |
+| `--ip <address>` | TCP 或 UDP 对端 |
+| `--port <port>` | TCP 或 UDP 端口，默认 502 |
+| `--udp` | 把每个请求作为一个 UDP 数据报发送，帧格式与 Modbus TCP 相同。需要 `--ip` |
 | `--device <path>` | 串口设备，例如 `/dev/ttyUSB0` 或 `COM1` |
 | `--baud <rate>` | 波特率，默认 19200 |
 | `--parity <none\|even\|odd>` | 校验，默认 `even` |
@@ -93,6 +94,8 @@ mb_server completions bash
 Modbus 异常（例如 `IllegalDataAddress`）是设备的回答，不会再次发送。串口广播只发送一次，因为每台设备都可能已经保存了该值。
 
 重复的 `--timeout` 扫描在每个采样内部重试。这些尝试用完后，失败的采样留在屏幕上，扫描继续。每次打开连接都是一次新的尝试。请求重试使用已经打开的连接。如果请求发出后套接字关闭，剩余尝试立即失败。响应丢失的写入可能已经保存。重试会再次发送该写入。
+
+UDP 没有连接。请求丢失、响应丢失和设备不存在的表现相同：响应超时。每次重试都是新的数据报，因此响应丢失的写入会再次保存。本文关于 Modbus TCP 站号的说明同样适用于 UDP。Modbus 组织没有发布 UDP 规范，这里采用通行做法，即原样发送 TCP 帧。
 
 ### 响应检查
 
@@ -420,7 +423,7 @@ coil,0,1
 客户端使用 tokio-modbus 0.17.0，并自行检查每个响应。服务器使用自己的成帧、请求解析和响应编码。下列项目不在本版本中。除最后一项外，都以 [issue](https://github.com/alfred-hong/mb-rs/issues) 跟踪。
 
 - Modbus ASCII
-- Modbus UDP
+- 服务器的 Modbus UDP
 - 每条 RTU 响应前后的 RS-485 RTS
 - 可配置的 RTU 帧间间隔
 - FC 43/13 CANopen 通用参考。V1.1b3 把 MEI 类型 13 分配给 CiA，且未公布载荷。服务器返回异常 01。

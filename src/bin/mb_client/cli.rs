@@ -110,13 +110,17 @@ pub fn parse_hex_payload(text: &str) -> anyhow::Result<Vec<u8>> {
 /// Flags common to every subcommand
 #[derive(Debug, Clone, clap::Args)]
 pub struct Common {
-    /// Modbus TCP server IP address (TCP only)
+    /// Modbus TCP or UDP server IP address
     #[arg(long, value_parser = clap::value_parser!(IpAddr), conflicts_with = "device", display_order = 1)]
     pub ip: Option<IpAddr>,
 
-    /// Modbus TCP server port (TCP only)
+    /// Modbus TCP or UDP server port
     #[arg(long, default_value_t = 502, display_order = 2)]
     pub port: u16,
+
+    /// Send each request as a UDP datagram instead of over TCP. Needs `--ip`
+    #[arg(long, requires = "ip", conflicts_with = "device", display_order = 2)]
+    pub udp: bool,
 
     /// Serial device path (RTU only)
     #[arg(long, conflicts_with = "ip", display_order = 3)]

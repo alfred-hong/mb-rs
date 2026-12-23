@@ -2,12 +2,14 @@ use crate::cli::{Common, ReadTiming};
 use crate::link::{CheckedClient, ReplyFilter, SerialLine};
 use crate::rtu::frame_gap;
 use crate::serial::SerialSettings;
+use crate::udp::UdpFrames;
 use anyhow::Context as _;
 use backon::BackoffBuilder;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::net::SocketAddr;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::{Duration, Instant, timeout};
 use tokio_modbus::client;
@@ -271,13 +273,14 @@ pub async fn open_connection(common: &Common) -> anyhow::Result<client::Context>
         (Some(ip), None) => {
             if common.verbose {
                 println!(
-                    "Connecting to Modbus TCP server at {ip}:{} (Modbus address: {})...",
+                    "Connecting to Modbus {} server at {ip}:{} (Modbus address: {})...",
+                    ip_protocol(common),
                     common.port,
                     common.station()
                 );
             }
             let ip = *ip;
-            with_retries(common.retries, async || connect_tcp(common, ip).await).await
+            with_retries(common.retries, async || connect_ip(common, ip).await).await
         }
         (None, Some(device)) => {
             let settings = common.serial_settings();
@@ -314,25 +317,42 @@ async fn open_tcp(address: SocketAddr) -> std::io::Result<TcpStream> {
     Ok(stream)
 }
 
-async fn connect_tcp(
+/// Attach the client to a stream of MBAP frames.
+fn attach_mbap<S>(common: &Common, stream: S) -> client::Context
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    let stream = crate::trace::Trace::new(stream, common.verbose);
+    let context = client::tcp::attach_slave(ReplyFilter::tcp(stream), Slave(common.station()));
+    CheckedClient::context(context, common.station(), None)
+}
+
+async fn connect_ip(
     common: &Common,
     ip: std::net::IpAddr,
 ) -> Result<client::Context, AttemptError> {
-    let socket_addr = SocketAddr::new(ip, common.port);
-    let connect_timeout = Duration::from_secs(common.response_timeout);
-    match timeout(connect_timeout, open_tcp(socket_addr)).await {
-        Ok(Ok(stream)) => {
-            let stream = crate::trace::Trace::new(stream, common.verbose);
-            let filtered = ReplyFilter::tcp(stream);
-            let ctx = client::tcp::attach_slave(filtered, Slave(common.station()));
-            let ctx = CheckedClient::context(ctx, common.station(), None);
-            if common.verbose {
+    let address = SocketAddr::new(ip, common.port);
+    let protocol = ip_protocol(common);
+    let connect = async {
+        if common.udp {
+            UdpFrames::connect(address)
+                .await
+                .map(|stream| attach_mbap(common, stream))
+        } else {
+            open_tcp(address)
+                .await
+                .map(|stream| attach_mbap(common, stream))
+        }
+    };
+    match timeout(Duration::from_secs(common.response_timeout), connect).await {
+        Ok(Ok(context)) => {
+            if common.verbose && !common.udp {
                 println!(
-                    "Successfully connected to Modbus TCP server at {ip}:{}",
+                    "Successfully connected to Modbus {protocol} server at {ip}:{}",
                     common.port
                 );
             }
-            Ok(ctx)
+            Ok(context)
         }
         Ok(Err(err)) => Err(AttemptError::retry(format!(
             "Failed to connect to {ip}:{}: {err}",
@@ -343,6 +363,10 @@ async fn connect_tcp(
             common.port, common.response_timeout
         ))),
     }
+}
+
+fn ip_protocol(common: &Common) -> &'static str {
+    if common.udp { "UDP" } else { "TCP" }
 }
 
 async fn connect_rtu(

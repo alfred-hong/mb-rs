@@ -1,6 +1,6 @@
 # mb-rs
 
-Modbus TCP and RTU client and memory server. One package installs both commands, `mb_client` and `mb_server`. Built on [tokio-modbus](https://github.com/slowtec/tokio-modbus).
+Modbus TCP, UDP, and RTU client and memory server. One package installs both commands, `mb_client` and `mb_server`. Built on [tokio-modbus](https://github.com/slowtec/tokio-modbus).
 
 https://github.com/alfred-hong/mb-rs
 
@@ -70,8 +70,9 @@ Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, `
 
 | Flag | Meaning |
 | --- | --- |
-| `--ip <address>` | TCP peer |
-| `--port <port>` | TCP port, default 502 |
+| `--ip <address>` | TCP or UDP peer |
+| `--port <port>` | TCP or UDP port, default 502 |
+| `--udp` | Send each request as one UDP datagram with the Modbus TCP frame. Needs `--ip` |
 | `--device <path>` | Serial device, for example `/dev/ttyUSB0` or `COM1` |
 | `--baud <rate>` | Baud rate, default 19200 |
 | `--parity <none\|even\|odd>` | Parity, default `even` |
@@ -93,6 +94,8 @@ The default `--retries 2` is the first try plus two more, three tries in all, th
 A Modbus exception, such as `IllegalDataAddress`, is the device's answer and is not sent again. A serial broadcast is sent once, because every device may already have stored it.
 
 A repeating `--timeout` scan retries inside each sample. When those attempts are used up, the failed sample stays on screen and the scan continues. Opening the connection is a new attempt each time. A request retry uses the connection that is already open. If that socket closes after the request has been sent, the remaining attempts fail immediately. A write whose response was lost may already be stored. A retry sends that write again.
+
+UDP has no connection. A lost request, a lost reply, and a missing device all look the same: the response times out. Each retry is a new datagram, so a write whose reply was lost is stored again. Everything this document says about station numbers on Modbus TCP also applies to UDP. The Modbus Organization has not published a UDP specification. This is the common practice of sending the TCP frame unchanged.
 
 ### Reply checks
 
@@ -420,7 +423,7 @@ Functions 07, 08, 11, 12, and 17 are marked serial-line only in the specificatio
 The client uses tokio-modbus 0.17.0 and checks each reply itself. The server has its own framing, request parsing, and response encoding. These items are not in this release. All but the last are tracked as [issues](https://github.com/alfred-hong/mb-rs/issues).
 
 - Modbus ASCII
-- Modbus UDP
+- Modbus UDP on the server
 - RS-485 RTS around each RTU response
 - A configurable RTU inter-frame gap
 - FC 43/13 CANopen general reference. V1.1b3 assigns MEI type 13 to CiA and does not publish the payload. The server returns exception 01.

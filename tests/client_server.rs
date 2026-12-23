@@ -852,6 +852,93 @@ fn multiple_uses_the_multiple_write_function_for_one_value() {
     }
 }
 
+/// A UDP device that answers the numbered requests. Each reply is a PDU sent with the request's
+/// transaction id plus an offset, or raw bytes.
+enum UdpReply {
+    Pdu(u16, &'static [u8]),
+    Raw(&'static [u8]),
+}
+
+fn udp_device(script: Vec<Vec<UdpReply>>) -> (u16, std::thread::JoinHandle<Vec<Vec<u8>>>) {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let device = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for replies in script {
+            let mut buf = [0u8; 512];
+            let (size, peer) = socket.recv_from(&mut buf).expect("a request");
+            let transaction = u16::from_be_bytes([buf[0], buf[1]]);
+            for reply in replies {
+                let bytes = match reply {
+                    UdpReply::Raw(bytes) => bytes.to_vec(),
+                    UdpReply::Pdu(offset, pdu) => {
+                        let mut frame = transaction.wrapping_add(offset).to_be_bytes().to_vec();
+                        frame.extend([0, 0, 0, pdu.len() as u8 + 1, buf[6]]);
+                        frame.extend(pdu);
+                        frame
+                    }
+                };
+                socket.send_to(&bytes, peer).unwrap();
+            }
+            requests.push(buf[..size].to_vec());
+        }
+        requests
+    });
+    (port, device)
+}
+
+#[test]
+fn udp_requests_use_one_datagram_and_ignore_foreign_replies() {
+    use UdpReply::{Pdu, Raw};
+    let read = ["read", "holding", "--unit", "0", "--udp"];
+    let (port, device) = udp_device(vec![vec![
+        Raw(b"noise"),
+        Raw(&[0, 0, 0, 0, 0, 5, 255, 3, 2, 0, 1, 9]),
+        Pdu(7, &[3, 2, 0, 5]),
+        Pdu(0, &[3, 2, 0, 42]),
+    ]]);
+    assert_client_ok(port, &read, "0        42");
+    let requests = device.join().unwrap();
+    assert_eq!(requests[0][2..], [0, 0, 0, 6, 255, 3, 0, 0, 0, 1]);
+
+    let (port, device) = udp_device(vec![vec![Pdu(0, &[0x83, 2])]]);
+    assert_client_err(port, &read, "IllegalDataAddress");
+    device.join().unwrap();
+
+    // The first reply is lost. It arrives before the reply to the second request.
+    let (port, device) = udp_device(vec![
+        vec![],
+        vec![Pdu(0xFFFF, &[3, 2, 0, 1]), Pdu(0, &[3, 2, 0, 2])],
+    ]);
+    let wait = ["--response-timeout", "1"];
+    assert_client_ok(port, &[&read[..], &wait].concat(), "0        2");
+    let requests = device.join().unwrap();
+    assert_ne!(requests[0][..2], requests[1][..2]);
+
+    let (port, device) = udp_device(vec![]);
+    device.join().unwrap();
+    assert_client_err(
+        port,
+        &[&read[..], &wait].concat(),
+        "timed out after 1 seconds",
+    );
+}
+
+#[test]
+fn udp_needs_an_ip_address() {
+    for args in [&["--udp"][..], &["--udp", "--device", "/dev/null"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mb_client"))
+            .args(["read", "coil", "--unit", "0"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+    }
+}
+
 fn script_file(name: &str, text: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("mb-rs-{name}-{}.csv", std::process::id()));
     std::fs::write(&path, text).unwrap();

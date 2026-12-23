@@ -10,6 +10,7 @@ mod serial;
 mod session;
 mod table;
 mod trace;
+mod udp;
 mod values;
 
 use tokio_modbus::client::{Reader, Writer};
@@ -419,6 +420,7 @@ fn connection_flag_before_command(text: &str) -> bool {
         "'--ip'",
         "'--device'",
         "'--port'",
+        "'--udp'",
         "'--baud'",
         "'--parity'",
         "'--stop-bits'",
