@@ -67,7 +67,13 @@ async fn main() -> anyhow::Result<()> {
         }
         ServerListen::Rtu(device_path) => {
             println!("Starting Modbus RTU server on {}", device_path.display());
-            let settings = SerialSettings::new(cli.baud, cli.parity, cli.stop_bits, cli.data_bits);
+            let settings = SerialSettings::new(
+                cli.baud,
+                cli.parity,
+                cli.stop_bits,
+                cli.data_bits,
+                cli.flow_control,
+            );
             let serial = open_serial(&device_path, settings, cli.timeout).await?;
             run_rtu_server(serial, &device_path, settings, runtime, served).await
         }

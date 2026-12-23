@@ -77,11 +77,14 @@ Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, o
 | `--parity <none\|even\|odd>` | Parity, default `even` |
 | `--stop-bits <1\|2>` | Stop bits. Default 1 with parity, 2 with `--parity none` |
 | `--data-bits <5\|6\|7\|8>` | Data bits, default 8. Modbus RTU needs 8 |
+| `--flow-control <none\|hardware\|software>` | Serial handshake, default `none`. `hardware` uses the RTS and CTS lines. `software` uses the bytes 0x11 and 0x13 |
 | `--addr <id>` | Station. Default 255 on TCP. Required with `--device`. Same as `--modbus_address` |
 | `--response-timeout <SECONDS>` | Wait for the connection and for each response. Default 5. Separate from `--timeout` |
 | `--retries <COUNT>` | Extra attempts after a timeout or a broken connection. Default 2 |
 | `--verbose`, `-v` | Print each transmitted and received frame, prefixed `tx` and `rx` |
 | `--notation <pdu\|hex\|modicon>` | Address column. `pdu` is the default. `hex` prints the same address as `0x0064`. `modicon` prints `00001`, `10001`, `30001`, and `40001`. Offsets above 9999 use six digits, so PDU 9999 is `410000` |
+
+`--flow-control software` is not suitable for Modbus RTU in general. RTU data is binary, and the serial driver removes the bytes 0x11 and 0x13 from it, which breaks any frame that contains them, such as function 17. `--flow-control hardware` has not been tested with a real device.
 
 ### Retries
 

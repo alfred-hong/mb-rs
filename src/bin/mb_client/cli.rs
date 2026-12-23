@@ -1,4 +1,4 @@
-use crate::serial::{DataBits, Parity, SerialSettings, StopBits};
+use crate::serial::{DataBits, FlowControl, Parity, SerialSettings, StopBits};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::{net::IpAddr, path::PathBuf};
 
@@ -138,6 +138,16 @@ pub struct Common {
     #[arg(long, value_enum, default_value = "8", display_order = 7)]
     pub data_bits: DataBits,
 
+    /// Handshake for serial communication (RTU only). `software` can lose RTU bytes 0x11 and 0x13
+    #[arg(
+        long,
+        value_enum,
+        default_value = "none",
+        value_name = "MODE",
+        display_order = 7
+    )]
+    pub flow_control: FlowControl,
+
     /// Modbus station address. `--addr` is the same flag. TCP uses 255, the device itself, when
     /// omitted. A serial line requires 1-247, or 0 to broadcast a write.
     #[arg(
@@ -195,7 +205,13 @@ impl Common {
     }
 
     pub fn serial_settings(&self) -> SerialSettings {
-        SerialSettings::new(self.baud, self.parity, self.stop_bits, self.data_bits)
+        SerialSettings::new(
+            self.baud,
+            self.parity,
+            self.stop_bits,
+            self.data_bits,
+            self.flow_control,
+        )
     }
 }
 

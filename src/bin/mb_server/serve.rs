@@ -325,6 +325,7 @@ pub async fn open_serial(
     println!("  Parity: {:?}", settings.parity);
     println!("  Stop Bits: {:?}", settings.stop_bits);
     println!("  Data Bits: {:?}", settings.data_bits);
+    println!("  Flow Control: {:?}", settings.flow_control);
 
     let opened = timeout(Duration::from_secs(timeout_secs), async {
         SerialStream::open(&settings.builder(device_path))

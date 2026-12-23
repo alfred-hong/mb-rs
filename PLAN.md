@@ -400,7 +400,7 @@ Work through these in order. Each issue holds the steps, tests, and completion c
 Checked against the [WinTECH ModScan32 manual](https://advdownload.advantech.com/productfile/Downloadfile2/1-1I7CBWZ/Modscan32-Man.pdf). The script issue uses the manual's seven-field format, and three missing features were added. Windows UI, charts, modem dialing, OLE, and database capture stay out.
 
 - [x] [#8](https://github.com/alfred-hong/mb-rs/issues/8) mb_client：以十六进制显示地址
-- [ ] [#9](https://github.com/alfred-hong/mb-rs/issues/9) 客户端与服务端：串口流控
+- [x] [#9](https://github.com/alfred-hong/mb-rs/issues/9) 客户端与服务端：串口流控
 - [ ] [#10](https://github.com/alfred-hong/mb-rs/issues/10) mb_client：按数据格式写入寄存器，并支持从文件写入
 - [ ] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：执行 ModScan 测试脚本
 - [ ] [#2](https://github.com/alfred-hong/mb-rs/issues/2) mb_client：支持 Modbus UDP

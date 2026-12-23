@@ -77,11 +77,14 @@ mb_server completions bash
 | `--parity <none\|even\|odd>` | 校验，默认 `even` |
 | `--stop-bits <1\|2>` | 停止位。有校验时默认 1，`--parity none` 时默认 2 |
 | `--data-bits <5\|6\|7\|8>` | 数据位，默认 8。Modbus RTU 需要 8 |
+| `--flow-control <none\|hardware\|software>` | 串口流控，默认 `none`。`hardware` 使用 RTS 和 CTS 线。`software` 使用字节 0x11 和 0x13 |
 | `--addr <id>` | 站号。TCP 默认 255。使用 `--device` 时必填。与 `--modbus_address` 相同 |
 | `--response-timeout <SECONDS>` | 等待连接和每次响应的秒数。默认 5。与 `--timeout` 不同 |
 | `--retries <COUNT>` | 超时或连接中断后的额外尝试次数。默认 2 |
 | `--verbose`、`-v` | 打印每个发送和接收的帧，前缀分别为 `tx` 和 `rx` |
 | `--notation <pdu\|hex\|modicon>` | 地址列。默认 `pdu`。`hex` 把同一地址显示为 `0x0064`。`modicon` 打印 `00001`、`10001`、`30001`、`40001`。偏移超过 9999 时使用六位数字，因此 PDU 9999 显示为 `410000` |
+
+`--flow-control software` 一般不适用于 Modbus RTU。RTU 数据是二进制的，串口驱动会从中去掉字节 0x11 和 0x13，任何包含它们的帧都会损坏，例如功能码 17。`--flow-control hardware` 尚未用真实设备测试。
 
 ### 重试
 

@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::pdu::{decode_request, encode_response};
 use crate::rtu::{Expect, Framer, crc16, frame_gap};
 use crate::runtime::{ModbusData, ModbusService, ServerRuntime};
-use crate::serial::{DataBits, Parity, SerialSettings, StopBits};
+use crate::serial::{DataBits, FlowControl, Parity, SerialSettings, StopBits};
 use crate::serve::{RtuTiming, pop_mbap_frame, serve_mbap, serve_rtu};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::RwLock;
@@ -103,7 +103,8 @@ fn frame_gap_follows_the_character_length_up_to_19200_baud() {
 #[test]
 fn a_character_stays_eleven_bits_by_default() {
     let bits = |parity, stop| {
-        SerialSettings::new(19_200, parity, stop, DataBits::Eight).bits_per_character()
+        SerialSettings::new(19_200, parity, stop, DataBits::Eight, FlowControl::None)
+            .bits_per_character()
     };
     assert_eq!(bits(Parity::Even, None), 11);
     assert_eq!(bits(Parity::None, None), 11);

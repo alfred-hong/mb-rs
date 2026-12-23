@@ -60,6 +60,26 @@ impl From<DataBits> for tokio_serial::DataBits {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum FlowControl {
+    /// No handshake.
+    None,
+    /// RTS and CTS lines.
+    Hardware,
+    /// XON (0x11) and XOFF (0x13) bytes. Modbus RTU data can contain both.
+    Software,
+}
+
+impl From<FlowControl> for tokio_serial::FlowControl {
+    fn from(flow_control: FlowControl) -> Self {
+        match flow_control {
+            FlowControl::None => tokio_serial::FlowControl::None,
+            FlowControl::Hardware => tokio_serial::FlowControl::Hardware,
+            FlowControl::Software => tokio_serial::FlowControl::Software,
+        }
+    }
+}
+
 /// One serial line. The specification's default is 19200 baud with even parity.
 #[derive(Debug, Clone, Copy)]
 pub struct SerialSettings {
@@ -67,6 +87,7 @@ pub struct SerialSettings {
     pub parity: Parity,
     pub stop_bits: StopBits,
     pub data_bits: DataBits,
+    pub flow_control: FlowControl,
 }
 
 impl SerialSettings {
@@ -76,6 +97,7 @@ impl SerialSettings {
         parity: Parity,
         stop_bits: Option<StopBits>,
         data_bits: DataBits,
+        flow_control: FlowControl,
     ) -> Self {
         let stop_bits = stop_bits.unwrap_or(match parity {
             Parity::None => StopBits::Two,
@@ -86,6 +108,7 @@ impl SerialSettings {
             parity,
             stop_bits,
             data_bits,
+            flow_control,
         }
     }
 
@@ -94,6 +117,7 @@ impl SerialSettings {
             .parity(self.parity.into())
             .stop_bits(self.stop_bits.into())
             .data_bits(self.data_bits.into())
+            .flow_control(self.flow_control.into())
     }
 
     /// Start bit, data bits, parity bit, and stop bits.

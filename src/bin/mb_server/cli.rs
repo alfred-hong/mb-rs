@@ -1,4 +1,4 @@
-use crate::serial::{DataBits, Parity, StopBits};
+use crate::serial::{DataBits, FlowControl, Parity, StopBits};
 use clap::{Parser, Subcommand};
 use std::{net::IpAddr, path::PathBuf};
 
@@ -39,6 +39,16 @@ pub struct Cli {
     /// Data bits for serial communication (RTU only)
     #[arg(long, value_enum, default_value = "8", display_order = 7)]
     pub data_bits: DataBits,
+
+    /// Handshake for serial communication (RTU only). `software` can lose RTU bytes 0x11 and 0x13
+    #[arg(
+        long,
+        value_enum,
+        default_value = "none",
+        value_name = "MODE",
+        display_order = 7
+    )]
+    pub flow_control: FlowControl,
 
     /// Modbus station address. Repeat the flag for more than one station. `--addr` is the same flag.
     /// Stations are 1-247. Omitting the flag serves station 1.

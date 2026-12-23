@@ -381,6 +381,7 @@ fn connection_flag_before_command(text: &str) -> bool {
         "'--parity'",
         "'--stop-bits'",
         "'--data-bits'",
+        "'--flow-control'",
         "'--modbus_address'",
         "'--addr'",
         "'--verbose'",

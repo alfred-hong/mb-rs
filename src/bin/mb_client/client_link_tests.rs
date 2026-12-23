@@ -227,3 +227,22 @@ fn defaults_follow_the_implementation_guides() {
     let no_parity = common(&["--parity", "none"]).serial_settings();
     assert_eq!(no_parity.stop_bits, StopBits::Two);
 }
+
+/// A pseudo-terminal keeps the setting, although it has no RTS or CTS line to act on.
+#[cfg(unix)]
+#[tokio::test]
+async fn flow_control_reaches_the_serial_port() {
+    use serialport::{FlowControl, SerialPort, TTYPort};
+    for (args, expected) in [
+        (&[][..], FlowControl::None),
+        (&["--flow-control", "none"], FlowControl::None),
+        (&["--flow-control", "hardware"], FlowControl::Hardware),
+        (&["--flow-control", "software"], FlowControl::Software),
+    ] {
+        let (_master, slave) = TTYPort::pair().unwrap();
+        let path = slave.name().unwrap();
+        let settings = common(args).serial_settings();
+        let port = tokio_serial::SerialStream::open(&settings.builder(path.as_ref())).unwrap();
+        assert_eq!(port.flow_control().unwrap(), expected, "{args:?}");
+    }
+}
