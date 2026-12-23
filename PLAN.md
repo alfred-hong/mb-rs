@@ -248,7 +248,7 @@ Do not implement these in this round.
 - [ ] Modbus ASCII
 - [x] Modbus UDP
 - [ ] RS-485 RTS around each RTU response
-- [ ] Configurable RTU inter-frame gap tolerance
+- [x] Configurable RTU inter-frame gap tolerance
 - [x] Functions 08, 20, and 21 on serial RTU and on RTU over TCP. Done with the server's own framing, see "Specification compliance fixes"
 
 ### Notes
@@ -406,6 +406,6 @@ Checked against the [WinTECH ModScan32 manual](https://advdownload.advantech.com
 - [x] [#2](https://github.com/alfred-hong/mb-rs/issues/2) mb_client：支持 Modbus UDP
 - [x] [#3](https://github.com/alfred-hong/mb-rs/issues/3) mb_server：支持 Modbus UDP，并建立共用的响应编码
 - [x] [#4](https://github.com/alfred-hong/mb-rs/issues/4) mb_server：RTU 与 RTU over TCP 接收 FC 08/20/21
-- [ ] [#5](https://github.com/alfred-hong/mb-rs/issues/5) mb_server：可配置的 RTU 帧间隔
+- [x] [#5](https://github.com/alfred-hong/mb-rs/issues/5) mb_server：可配置的 RTU 帧间隔
 - [ ] [#6](https://github.com/alfred-hong/mb-rs/issues/6) 客户端与服务端：支持 Modbus ASCII
 - [ ] [#7](https://github.com/alfred-hong/mb-rs/issues/7) 客户端与服务端：RS-485 RTS 方向控制

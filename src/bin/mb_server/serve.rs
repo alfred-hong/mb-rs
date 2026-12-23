@@ -1,6 +1,6 @@
 //! Listeners and receive loops for Modbus TCP, UDP, RTU over TCP, and serial RTU.
 
-use crate::rtu::{Expect, Found, Framer, crc16, frame_gap};
+use crate::rtu::{Expect, Found, Framer, crc16};
 use crate::runtime::{ModbusData, ModbusService, ServerRuntime, log_line};
 use crate::serial::SerialSettings;
 use std::future::Future;
@@ -434,12 +434,12 @@ pub async fn open_serial(
 pub async fn run_rtu_server(
     mut serial: SerialStream,
     device_path: &Path,
-    settings: SerialSettings,
+    gap: Duration,
     runtime: ServerRuntime,
     data: Arc<RwLock<ModbusData>>,
 ) -> anyhow::Result<()> {
     let service = ModbusService::new(data, &runtime);
-    let timing = RtuTiming::serial(frame_gap(settings.baud, settings.bits_per_character()));
+    let timing = RtuTiming::serial(gap);
     println!("Modbus RTU server listening on {}", device_path.display());
     println!("Press Ctrl+C to stop the server");
     tokio::select! {

@@ -321,6 +321,39 @@ async fn an_rtu_frame_delivered_in_pieces_is_answered_once() {
     assert_eq!(replies(&mut peer).await, rtu("01 03 02 04d2"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_frame_gap_sets_when_a_frame_ends() {
+    let data = image();
+    // The length of a six-byte echo is not implied, so only the silence ends the frame.
+    let echo = rtu("01 08 0000 1111 2222 3333");
+    let read = rtu("01 03 0000 0001");
+    let ms = Duration::from_millis;
+    for (gap, pause, answered) in [(4, 30, true), (4, 150, false), (100, 150, true)] {
+        let mut peer = rtu_peer(&data, RtuTiming::serial(ms(gap)));
+        let started = tokio::time::Instant::now();
+        peer.write_all(&echo).await.unwrap();
+        let mut reply = vec![0u8; echo.len()];
+        peer.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, echo);
+        let elapsed = started.elapsed();
+        assert!(elapsed >= ms(gap) && elapsed <= ms(gap + 2), "{elapsed:?}");
+
+        peer.write_all(&read[..5]).await.unwrap();
+        tokio::time::sleep(ms(pause)).await;
+        peer.write_all(&read[5..]).await.unwrap();
+        let expected = if answered {
+            rtu("01 03 02 04d2")
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            replies(&mut peer).await,
+            expected,
+            "gap {gap}, pause {pause}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn an_rtu_broadcast_write_is_stored_and_counted_without_a_reply() {
     let data = image();

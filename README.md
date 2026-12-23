@@ -341,6 +341,7 @@ mb_server
 mb_server --port 5020 --modbus_address 1 --modbus_address 2
 mb_server --ip 127.0.0.1 --port 5020 --idle-timeout 12 --verbose
 mb_server --device /dev/ttyUSB0 --baud 9600 --parity even --stop-bits 1 --data-bits 8 --addr 1
+mb_server --device /dev/ttyUSB0 --frame-gap-us 50000
 mb_server --rtu-over-tcp --port 5020
 mb_server --udp --port 5020
 mb_server --csv map.csv
@@ -356,6 +357,8 @@ Repeat `--modbus_address` or `--addr` to serve more than one station. Those stat
 On Modbus TCP and UDP, stations 0 and 255 mean the server itself and are always answered. On serial RTU and RTU over TCP, station 0 is broadcast. A broadcast write updates the shared image and sends no response, and a broadcast read gets no response.
 
 A request that is complete but malformed, such as a wrong byte count, returns exception 03. On TCP, a frame whose protocol id is not 0 is ignored, and a length field outside 2-254 closes the connection. On UDP, a datagram that is not exactly one frame is ignored. On RTU, a frame with a bad CRC is counted and dropped, and the next request is served. A serial port that fails while serving ends the process with an error.
+
+On a serial line, `--frame-gap-us <MICROSECONDS>` sets the silence that ends an RTU frame, 100-1000000. The default is 3.5 characters, for example 2005 at 19200 baud with 11-bit characters, or 1750 above 19200 baud. A frame that arrives in pieces is still accepted when the pauses inside it are shorter than twice that value, or shorter than 50 ms when that is longer. Raise the value when a USB adapter delivers frames with longer pauses. Every reply starts at least this long after the request, and the operating system adds up to a few milliseconds.
 
 The listener is chosen as follows:
 
@@ -426,12 +429,11 @@ The client uses tokio-modbus 0.17.0 and checks each reply itself. The server has
 
 - Modbus ASCII
 - RS-485 RTS around each RTU response
-- A configurable RTU inter-frame gap
 - FC 43/13 CANopen general reference. V1.1b3 assigns MEI type 13 to CiA and does not publish the payload. The server returns exception 01.
 
 Known limits:
 
-- An RTU frame ends after 3.5 characters of silence, or 1.75 ms above 19200 baud. A gap of more than 1.5 characters inside a frame is not rejected, because the operating system and USB adapters do not report arrival times that precisely.
+- A gap of more than 1.5 characters inside a frame is not rejected, because the operating system and USB adapters do not report arrival times that precisely.
 - Serial behavior is tested on pseudo-terminals, which have no baud rate or parity. Timing on real serial hardware has not been tested.
 - The NAK, busy, and overrun counters stay 0. The server never sends a NAK or a busy answer, and the serial driver does not report overruns to it.
 - Exception codes 05 (acknowledge), 06 (server device busy), 08 (memory parity), 0A (gateway path unavailable), and 0B (gateway target failed to respond) are not produced. This process is a memory server, not a programming port and not a gateway.

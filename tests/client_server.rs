@@ -1987,6 +1987,10 @@ mod serial {
 
     impl Line {
         fn start() -> Self {
+            Self::with(&[])
+        }
+
+        fn with(server_args: &[&str]) -> Self {
             let (mut near, client_end) = TTYPort::pair().expect("client pseudo-terminal");
             let (mut far, server_end) = TTYPort::pair().expect("server pseudo-terminal");
             for port in [&mut near, &mut far] {
@@ -1999,6 +2003,7 @@ mod serial {
             relay(far, near);
             let mut server = Command::new(env!("CARGO_BIN_EXE_mb_server"))
                 .args(["--device", &server_end.name().unwrap()])
+                .args(server_args)
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("spawn mb_server");
@@ -2027,6 +2032,20 @@ mod serial {
     fn every_public_function_works_over_rtu() {
         let line = Line::start();
         check_every_public_function(|args| line.client(args));
+    }
+
+    #[test]
+    fn a_longer_frame_gap_delays_the_reply() {
+        let line = Line::with(&["--frame-gap-us", "300000"]);
+        let started = Instant::now();
+        let read = ["read", "holding", "--unit", "0", "--addr", "1"];
+        expect_ok(&line.client(&read));
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        expect_server_rejects(&["--frame-gap-us", "5000"], "--device");
+        expect_server_rejects(
+            &["--device", "/dev/null", "--frame-gap-us", "99"],
+            "100..=1000000",
+        );
     }
 
     #[test]

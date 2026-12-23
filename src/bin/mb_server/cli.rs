@@ -50,6 +50,17 @@ pub struct Cli {
     )]
     pub flow_control: FlowControl,
 
+    /// Silence that ends an RTU frame, in microseconds, 100-1000000. The default is 3.5
+    /// characters, or 1750 above 19200 baud
+    #[arg(
+        long = "frame-gap-us",
+        value_name = "MICROSECONDS",
+        requires = "device",
+        value_parser = clap::value_parser!(u32).range(100..=1_000_000),
+        display_order = 7
+    )]
+    pub frame_gap_us: Option<u32>,
+
     /// Modbus station address. Repeat the flag for more than one station. `--addr` is the same flag.
     /// Stations are 1-247. Omitting the flag serves station 1.
     #[arg(

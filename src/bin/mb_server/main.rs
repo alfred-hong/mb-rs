@@ -15,6 +15,7 @@ mod snapshot;
 use anyhow::Context;
 use clap::{CommandFactory, Parser};
 use cli::{Cli, Command, forced_fault, served_stations};
+use rtu::frame_gap;
 use runtime::{ModbusData, ServerListen, ServerRuntime, server_listen};
 use serial::SerialSettings;
 use serve::{open_serial, run_rtu_over_tcp_server, run_rtu_server, run_tcp_server, run_udp_server};
@@ -79,7 +80,12 @@ async fn main() -> anyhow::Result<()> {
                 cli.flow_control,
             );
             let serial = open_serial(&device_path, settings, cli.timeout).await?;
-            run_rtu_server(serial, &device_path, settings, runtime, served).await
+            let gap = cli.frame_gap_us.map_or_else(
+                || frame_gap(settings.baud, settings.bits_per_character()),
+                |micros| Duration::from_micros(micros.into()),
+            );
+            println!("  Frame Gap: {} us", gap.as_micros());
+            run_rtu_server(serial, &device_path, gap, runtime, served).await
         }
     };
     // A serial port that fails after it was opened may already have taken writes.
