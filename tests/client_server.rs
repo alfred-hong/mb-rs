@@ -852,6 +852,104 @@ fn multiple_uses_the_multiple_write_function_for_one_value() {
     }
 }
 
+fn script_file(name: &str, text: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("mb-rs-{name}-{}.csv", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn a_script_passes_when_every_response_is_expected() {
+    let server = Server::start(&["--num-coils", "200", "--num-holding", "200"]);
+    let path = script_file(
+        "script-ok",
+        "\
+Write coils,1,15,100,20,0xAAAAA,T
+Read coils,1,1,100,20,0xAAAAA,T
+Quantity only,1,3,1,100,0,D
+Past the window,1,3,190,20,0,2
+Too many,1,3,100,1000,0,3
+Unknown node,73,1,1,1,0,R
+Known after a timeout,1,4,1,1,42,T
+Coil,1,5,1,1,1,T
+Register,1,6,150,1,-2,T
+Floats,1,16,100,6,1.00,\\
+,2.00,3.00,,,,T
+Read floats,1,3,100,6,1.00,\\
+,2.00,3.00,,,,T
+Bad CRC,1,1,1,1,0,C
+end
+",
+    );
+    let log = path.with_extension("log");
+    let (file, log_file) = (path.to_str().unwrap(), log.to_str().unwrap());
+    let args = [
+        "script",
+        file,
+        "--repeat",
+        "2",
+        "--response-timeout",
+        "1",
+        "--log",
+        log_file,
+    ];
+    let text = client_ok(server.port, &args);
+    assert!(
+        text.contains("PASS line 5 Too many: exception 03"),
+        "{text}"
+    );
+    assert!(text.contains("SKIP line 14 Bad CRC"), "{text}");
+    assert!(text.ends_with("22 passed, 0 failed, 2 skipped\n"), "{text}");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(logged.lines().count(), 25, "{logged}");
+    // The script's address 100 is PDU address 99.
+    assert_client_ok(
+        server.port,
+        &[
+            "read", "holding", "--unit", "99", "--qty", "2", "--decode", "f32",
+        ],
+        "99       1.0",
+    );
+    let _ = (std::fs::remove_file(&path), std::fs::remove_file(&log));
+}
+
+#[test]
+fn a_script_with_a_failed_test_exits_with_status_1() {
+    let server = Server::start(&[]);
+    let path = script_file(
+        "script-bad",
+        "\
+Wrong data,1,3,1,2,1234,8,T
+Wrong exception,1,3,100,1,0,1
+Answered,1,3,1,1,0,R
+No answer,9,3,1,1,0,D
+",
+    );
+    let file = path.to_str().unwrap();
+    let base = ["script", file, "--response-timeout", "1", "--retries", "0"];
+    let output = run_client(server.port, &base);
+    assert_eq!(output.status.code(), Some(1));
+    let text = stdout(&output);
+    for needle in [
+        "FAIL line 1 Wrong data: 1 of 2 point(s) differ, first at address 1: expected 8, got 7",
+        "FAIL line 2 Wrong exception: expected exception 01, got exception 02",
+        "FAIL line 3 Answered: expected no response, got a normal response",
+        "FAIL line 4 No answer: expected a normal response, got no response",
+        "0 passed, 4 failed, 0 skipped",
+    ] {
+        assert!(text.contains(needle), "{needle} in {text}");
+    }
+    assert_client_err(
+        server.port,
+        &[&base[..], &["--addr", "1"]].concat(),
+        "names its node",
+    );
+
+    std::fs::write(&path, "ok,1,3,1,1,0,D\nbad,1,3,1,1,0,Z\n").unwrap();
+    assert_client_err(server.port, &base, "line 2: control code");
+    let _ = std::fs::remove_file(&path);
+}
+
 #[test]
 fn verbose_client_prints_frame_bytes() {
     let server = Server::start(&[]);
@@ -1742,6 +1840,21 @@ mod serial {
         }
         let unknown = line.client(&["raw", "--function", "65", "--addr", "1"]);
         assert!(stderr(&unknown).contains("IllegalFunction"), "{unknown:?}");
+    }
+
+    #[test]
+    fn a_script_runs_over_rtu_with_a_broadcast() {
+        let line = Line::start();
+        let path = script_file(
+            "script-rtu",
+            "Broadcast,0,6,1,1,77,R\nStored,1,3,1,1,77,T\nOther,9,3,1,1,0,R\nAgain,1,3,1,1,77,T\n",
+        );
+        let text = expect_ok(&line.client(&["script", path.to_str().unwrap()]));
+        assert!(text.ends_with("4 passed, 0 failed, 0 skipped\n"), "{text}");
+        std::fs::write(&path, "Reserved,250,3,1,1,0,D\n").unwrap();
+        let output = line.client(&["script", path.to_str().unwrap()]);
+        assert!(stderr(&output).contains("line 1"), "{output:?}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

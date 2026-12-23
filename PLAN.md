@@ -270,7 +270,7 @@ A later check of rs-modbus 2.0, rmodbus 0.12, rodbus 1.5, and rusty-modbus-codec
 - [x] `--verbose` prints transmitted and received bytes
 - [x] `--notation modicon` prints 00001 / 10001 / 30001 / 40001, and six digits past offset 9999
 - [x] One raw function code, ModScan's user command (`mb_client raw`)
-- [ ] ModScan test script: name, station, function, address, length, data, and an expected result of data, exception 01/02/04, or no response. Deliberately bad CRC stays out. The file format is not settled.
+- [x] ModScan test script (`mb_client script`), in the seven-field format of the manual. A line that asks for a bad CRC is skipped
 - [x] Shell completion scripts for `mb_client` and `mb_server`
 - [x] Log timestamps use `jiff` and stay `YYYY-MM-DDTHH:MM:SSZ`
 - [ ] ASCII, UDP, and RS-485 RTS timing stay deferred with the server. The current library does not provide them
@@ -402,7 +402,7 @@ Checked against the [WinTECH ModScan32 manual](https://advdownload.advantech.com
 - [x] [#8](https://github.com/alfred-hong/mb-rs/issues/8) mb_client：以十六进制显示地址
 - [x] [#9](https://github.com/alfred-hong/mb-rs/issues/9) 客户端与服务端：串口流控
 - [x] [#10](https://github.com/alfred-hong/mb-rs/issues/10) mb_client：按数据格式写入寄存器，并支持从文件写入
-- [ ] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：执行 ModScan 测试脚本
+- [x] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：执行 ModScan 测试脚本
 - [ ] [#2](https://github.com/alfred-hong/mb-rs/issues/2) mb_client：支持 Modbus UDP
 - [ ] [#3](https://github.com/alfred-hong/mb-rs/issues/3) mb_server：支持 Modbus UDP，并建立共用的响应编码
 - [x] [#4](https://github.com/alfred-hong/mb-rs/issues/4) mb_server：RTU 与 RTU over TCP 接收 FC 08/20/21

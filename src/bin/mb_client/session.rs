@@ -131,7 +131,7 @@ pub fn utc_stamp(unix_secs: u64) -> String {
     stamp.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-fn now_stamp() -> String {
+pub fn now_stamp() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
@@ -254,6 +254,15 @@ pub async fn with_retries<T>(
 
 pub async fn connect_to_modbus(common: &Common, access: Access) -> anyhow::Result<client::Context> {
     check_station(common, access)?;
+    let context = open_connection(common).await?;
+    if common.is_broadcast() {
+        println!("Station 0 is broadcast. No device replies, so the write is not confirmed.");
+    }
+    Ok(context)
+}
+
+/// Open the connection. The caller has checked the station.
+pub async fn open_connection(common: &Common) -> anyhow::Result<client::Context> {
     match (&common.ip, &common.device) {
         (None, None) => {
             anyhow::bail!("Must specify either --ip for TCP or --device for RTU")
@@ -284,16 +293,10 @@ pub async fn connect_to_modbus(common: &Common, access: Access) -> anyhow::Resul
                 );
             }
             let device = device.clone();
-            let context = with_retries(common.retries, async || {
+            with_retries(common.retries, async || {
                 connect_rtu(common, settings, &device).await
             })
-            .await?;
-            if common.is_broadcast() {
-                println!(
-                    "Station 0 is broadcast. No device replies, so the write is not confirmed."
-                );
-            }
-            Ok(context)
+            .await
         }
     }
 }

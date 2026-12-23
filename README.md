@@ -64,9 +64,9 @@ Holding PDU 0 is `0`, `0x0`, `0x00`, `40001`, or `400001`. Holding PDU 1 is `1`,
 
 ## Client
 
-`mb_client` reads the four data areas, writes coils and holding registers, and sends diagnostics, file records, FIFO, mask write, device identification, and one raw function code.
+`mb_client` reads the four data areas, writes coils and holding registers, and sends diagnostics, file records, FIFO, mask write, device identification, one raw function code, and ModScan test scripts.
 
-Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, or `read-write`). `--ip` and `--device` cannot be combined.
+Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, `read-write`, or `script`). `--ip` and `--device` cannot be combined.
 
 | Flag | Meaning |
 | --- | --- |
@@ -285,6 +285,49 @@ mb_client diagnostics --ip 127.0.0.1 --addr 1 --sub restart --data 0xFF00
 ```bash
 mb_client raw --ip 127.0.0.1 --addr 1 --function 3 --data 00,00,00,01
 ```
+
+### Test scripts
+
+```bash
+mb_client script <FILE> [--repeat <COUNT>] [--log <FILE>] [connection options]
+```
+
+`script` runs a test script in the format of the [ModScan32 manual](https://advdownload.advantech.com/productfile/Downloadfile2/1-1I7CBWZ/Modscan32-Man.pdf). Each line has at least seven fields separated by commas:
+
+```csv
+// NAME, NODE, FUNCTION, ADDRESS, LENGTH, DATA, CONTROL CODE
+Write coils,1,15,100,20,0xAAAAA,T
+Read coils,1,1,100,20,0xAAAAA,T
+Unknown station,73,1,1,1,0,R
+Write floats,1,16,100,6,1.00,\
+,2.00,3.00,,,,T
+end
+```
+
+A line that starts with `//` is a comment, and `end` ends the script. The whole file is checked before connecting, and an error names its line.
+
+| Field | Meaning |
+| --- | --- |
+| NODE | Station 0-255. `--addr` is not used |
+| FUNCTION | 1-6, 15, or 16 |
+| ADDRESS | Point number 1-65536. The PDU address is one less, so 100 is PDU 99 |
+| LENGTH | Number of points. A read may ask for more than the limit, to test the exception |
+| DATA | One or more 32-bit values: decimal, `0x`, or floating point with a `.` or an exponent |
+
+For coils, each DATA value holds 32 coils and its lowest bit is the first coil. A floating-point value fills two registers, high register first. The manual does not say how many registers an integer fills, so LENGTH decides: if one register per integer fills LENGTH exactly, each integer uses one, and if two do, each uses two with the high register first. Otherwise the line is an error.
+
+| Control code | The test passes when |
+| --- | --- |
+| `T` or empty | the response is normal and the data matches |
+| `D` | the response is normal and has the requested number of points |
+| `1`, `2`, `3`, `4` | the response is that exception. `3` is not in the manual |
+| `R` | nothing answers within `--response-timeout`. The request is sent once |
+| `\` | the DATA fields continue on the next line, whose name is ignored |
+| `C` | never. A bad CRC is not sent, and the line is reported as `SKIP` |
+
+Each test prints `PASS`, `FAIL`, or `SKIP` with its line number, and the last line counts them. A failed test makes the exit status 1. If the connection cannot be opened, the script stops. `--repeat` runs the script that many times, default 1, and `0` repeats until interrupted. `--log` appends each result with a UTC timestamp.
+
+The manual's own example expects exception 02 for a read of 1000 registers. The specification requires exception 03, which `mb_server` returns, so that line fails against it.
 
 ## Server
 

@@ -64,9 +64,9 @@ mb_server completions bash
 
 ## 客户端
 
-`mb_client` 读取四个数据区，写入线圈和保持寄存器，并发送诊断、文件记录、FIFO、屏蔽写、设备标识，以及一个原始功能码。
+`mb_client` 读取四个数据区，写入线圈和保持寄存器，并发送诊断、文件记录、FIFO、屏蔽写、设备标识和一个原始功能码，还能执行 ModScan 测试脚本。
 
-连接参数写在子命令之后（`read`、`write`、`diagnostics`、`raw` 或 `read-write`）。`--ip` 和 `--device` 不能同时使用。
+连接参数写在子命令之后（`read`、`write`、`diagnostics`、`raw`、`read-write` 或 `script`）。`--ip` 和 `--device` 不能同时使用。
 
 | 参数 | 含义 |
 | --- | --- |
@@ -285,6 +285,49 @@ mb_client diagnostics --ip 127.0.0.1 --addr 1 --sub restart --data 0xFF00
 ```bash
 mb_client raw --ip 127.0.0.1 --addr 1 --function 3 --data 00,00,00,01
 ```
+
+### 测试脚本
+
+```bash
+mb_client script <FILE> [--repeat <COUNT>] [--log <FILE>] [connection options]
+```
+
+`script` 执行 [ModScan32 手册](https://advdownload.advantech.com/productfile/Downloadfile2/1-1I7CBWZ/Modscan32-Man.pdf) 格式的测试脚本。每行至少有七个用逗号分隔的字段：
+
+```csv
+// NAME, NODE, FUNCTION, ADDRESS, LENGTH, DATA, CONTROL CODE
+Write coils,1,15,100,20,0xAAAAA,T
+Read coils,1,1,100,20,0xAAAAA,T
+Unknown station,73,1,1,1,0,R
+Write floats,1,16,100,6,1.00,\
+,2.00,3.00,,,,T
+end
+```
+
+以 `//` 开头的行是注释，`end` 结束脚本。连接之前会检查整个文件，错误会写明行号。
+
+| 字段 | 含义 |
+| --- | --- |
+| NODE | 站号 0–255。不使用 `--addr` |
+| FUNCTION | 1–6、15 或 16 |
+| ADDRESS | 点号 1–65536。PDU 地址比它小 1，因此 100 是 PDU 99 |
+| LENGTH | 点数。读取可以超过上限，用于测试异常响应 |
+| DATA | 一个或多个 32 位值：十进制、`0x`，或带 `.` 或指数的浮点数 |
+
+对线圈，每个 DATA 值包含 32 个线圈，最低位是第一个线圈。一个浮点数占两个寄存器，高位寄存器在前。手册没有说明一个整数占几个寄存器，因此由 LENGTH 决定：如果每个整数占一个寄存器正好填满 LENGTH，就各占一个；如果各占两个正好填满，就各占两个，高位寄存器在前。否则该行报错。
+
+| 控制码 | 测试通过的条件 |
+| --- | --- |
+| `T` 或空 | 正常响应，且数据一致 |
+| `D` | 正常响应，且点数与请求一致 |
+| `1`、`2`、`3`、`4` | 响应为该异常。`3` 不在手册中 |
+| `R` | 在 `--response-timeout` 内没有响应。请求只发送一次 |
+| `\` | DATA 字段在下一行继续，下一行的名称会被忽略 |
+| `C` | 不会通过。不发送错误 CRC，该行报告为 `SKIP` |
+
+每个测试打印 `PASS`、`FAIL` 或 `SKIP` 及其行号，最后一行给出计数。有测试失败时退出状态为 1。无法打开连接时，脚本停止。`--repeat` 指定执行次数，默认 1，`0` 表示重复直到被中断。`--log` 追加每个结果及 UTC 时间戳。
+
+手册自带的示例期望读取 1000 个寄存器时返回异常 02。规范要求返回异常 03，`mb_server` 也是如此，因此该行对它会失败。
 
 ## 服务器
 

@@ -108,7 +108,7 @@ pub fn parse_hex_payload(text: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 /// Flags common to every subcommand
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct Common {
     /// Modbus TCP server IP address (TCP only)
     #[arg(long, value_parser = clap::value_parser!(IpAddr), conflicts_with = "device", display_order = 1)]
@@ -503,6 +503,21 @@ pub enum Command {
         encode: Option<EncodeFormat>,
         #[command(flatten)]
         decode: DecodeArgs,
+        #[command(flatten)]
+        common: Common,
+    },
+
+    /// Run a ModScan test script and report PASS or FAIL for each line
+    Script {
+        /// Lines of `name,node,function,address,length,data,control code`
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// How many times to run the script. `0` repeats until interrupted.
+        #[arg(long, default_value_t = 1, value_name = "COUNT")]
+        repeat: u64,
+        /// Append each result to this file with a UTC timestamp.
+        #[arg(long, value_name = "FILE")]
+        log: Option<PathBuf>,
         #[command(flatten)]
         common: Common,
     },

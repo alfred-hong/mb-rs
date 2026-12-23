@@ -5,6 +5,7 @@ mod decode;
 mod link;
 mod output;
 mod rtu;
+mod script;
 mod serial;
 mod session;
 mod table;
@@ -378,6 +379,12 @@ async fn main() -> anyhow::Result<()> {
             )
             .await?
         }
+        Command::Script {
+            file,
+            repeat,
+            log,
+            common,
+        } => script::run(&file, repeat, log.as_deref(), &common).await?,
         Command::Completions { shell } => {
             let mut command = Cli::command();
             write_completions(shell, &mut command, "mb_client")?;
@@ -452,6 +459,10 @@ mod client_output_tests;
 #[cfg(test)]
 #[path = "client_retry_tests.rs"]
 mod client_retry_tests;
+
+#[cfg(test)]
+#[path = "client_script_tests.rs"]
+mod client_script_tests;
 
 #[cfg(test)]
 #[path = "client_table_tests.rs"]
