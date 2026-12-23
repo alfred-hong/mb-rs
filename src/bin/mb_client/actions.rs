@@ -1,11 +1,12 @@
 use crate::address::{FileReadGroup, FileWriteGroup};
-use crate::cli::{AddressNotation, Common, DecodeArgs, DeviceIdCode, ReadTiming};
+use crate::cli::{AddressNotation, Common, DecodeArgs, DeviceIdCode, EncodeFormat, ReadTiming};
 use crate::decode;
 use crate::link::is_broadcast_function;
 use crate::session::{
     Access, connect_to_modbus, each_read, modbus_operation_with_timeout, transport_retries,
 };
 use crate::table::{AddressStyle, print_register_table};
+use crate::values::Encoding;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use tokio_modbus::client::Context;
@@ -371,16 +372,25 @@ pub async fn read_write(
     read_addr: u16,
     read_qty: u16,
     write_addr: u16,
-    values: &[u16],
+    values: &[String],
+    encode: Option<EncodeFormat>,
     decode_options: &DecodeArgs,
 ) -> anyhow::Result<()> {
-    decode::ensure_decode_flags(decode_options)?;
+    if encode.is_none() {
+        decode::ensure_decode_flags(decode_options)?;
+    }
+    let encoding = Encoding {
+        format: encode,
+        order: decode_options.order,
+        swap_bytes: decode_options.swap_bytes,
+    };
+    let values = encoding.all(values)?;
     ensure_read_write_count(values.len())?;
     let mut client = connect_to_modbus(common, Access::Read).await?;
     let registers = modbus_operation_with_timeout(
         async || {
             client
-                .read_write_multiple_registers(read_addr, read_qty, write_addr, values)
+                .read_write_multiple_registers(read_addr, read_qty, write_addr, &values)
                 .await
         },
         "read/write registers",

@@ -103,7 +103,7 @@ A reply whose quantity, address, or echoed value differs from the request is an 
 ### Reads
 
 ```bash
-mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|hex|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
+mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--save-values <FILE>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|hex|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
 ```
 
 `--qty` defaults to 1. Coils and discrete inputs accept 1-2000. Holding and input registers accept 1-125. `0`, a number above that limit, or a non-decimal quantity is rejected before a connection is opened. The message names the range, for example `quantity 2001 is outside 1-2000 (FC 01/02)`.
@@ -158,7 +158,7 @@ mb_client read device-id --ip 127.0.0.1 --addr 1 --code specific --object 0
 
 `--decode`, `--order`, and `--swap-bytes` apply to `holding`, `input`, `fifo`, `file`, and `read-write`. Coil and discrete reads do not take them. Without `--decode` the table shows decimal words, and `--verbose` adds a hex column. With `--decode` that place shows the interpretation. Repeat `--decode` to print one table per format.
 
-`--swap-bytes` swaps the two bytes inside every 16-bit register before decoding. `--order` changes register order only for values that use more than one register. `--swap-bytes` and `--order lsrf` require at least one `--decode`.
+`--swap-bytes` swaps the two bytes inside every 16-bit register before decoding. `--order` changes register order only for values that use more than one register. `--swap-bytes` and `--order lsrf` require at least one `--decode`, or `--encode` for `read-write`.
 
 | `--order` | Meaning |
 | --- | --- |
@@ -188,7 +188,7 @@ mb_client read file --ip 127.0.0.1 --addr 1 --group 4:7:2 --decode u32
 ### Writes
 
 ```bash
-mb_client write <area> --unit <register> [--addr <station>] [--response-timeout <SECONDS>] [--retries <COUNT>] --value <values> [connection options]
+mb_client write <area> --unit <register> [--addr <station>] [--response-timeout <SECONDS>] [--retries <COUNT>] (--value <values> | --value-file <FILE>) [--encode <format>] [--order msrf|lsrf] [--swap-bytes] [--multiple] [connection options]
 ```
 
 One coil uses FC 05. `--value 0` is sent as `0x0000` (OFF). Any other word, such as `1` or `0x0002`, is sent as `0xFF00` (ON). Several coils use FC 15, 2-1968 comma-separated words, with the same 0 / non-zero rule. More than 1968 values is rejected before connecting.
@@ -196,6 +196,28 @@ One coil uses FC 05. `--value 0` is sent as `0x0000` (OFF). Any other word, such
 A function 05 frame whose value is not `0x0000` or `0xFF00` returns exception 03 and leaves the coil unchanged. `write coil` does not send those other values. `raw --function 5` rejects them before connecting, with `coil value must be FF00 or 0000`.
 
 One holding register uses FC 06. Several use FC 16, at most 123 words.
+
+`--multiple` uses FC 15 or FC 16 for a single value too, for devices that accept only those.
+
+`--encode` converts each value of `write holding` or `read-write` to registers. Without it, a value is one 16-bit word. The registers are laid out so that `--decode` with the same `--order` and `--swap-bytes` reads the value back. The limits of 123 and 121 count registers after the conversion, so FC 16 takes at most 61 `f32` values. A value that does not fit the format is rejected before connecting.
+
+| `--encode` | Accepts | Registers |
+| --- | --- | --- |
+| `bin` | 1-16 binary digits, with optional `0b` and `_` | 1 |
+| `u16` / `u32` / `u64` | unsigned integer, decimal or `0x` | 1 / 2 / 4 |
+| `i16` / `i32` / `i64` | signed decimal integer | 1 / 2 / 4 |
+| `f32` / `f64` | decimal number such as `-1.5` or `2e3`, `nan`, `inf`, or `-inf` | 2 / 4 |
+
+For `write holding`, `--swap-bytes` and `--order lsrf` need `--encode`. A list that starts with a negative number is written with an equals sign: `--value=-1,-2`.
+
+`write coil` and `write holding` take `--value-file <FILE>` instead of `--value`. The file holds values separated by commas, spaces, or line breaks, and `#` starts a comment. An invalid value is reported with its line number. `read coil` and `read holding` create such a file with `--save-values <FILE>`. It always holds the raw words, or 0 and 1 for coils, so write it back without `--encode`. A repeating read replaces the file with each successful sample.
+
+```bash
+mb_client write holding --ip 127.0.0.1 --unit 0 --encode f32 --value 1.5,2.25
+mb_client write holding --ip 127.0.0.1 --unit 0 --encode i16 --value=-1,-2
+mb_client read holding --ip 127.0.0.1 --unit 0 --qty 10 --save-values registers.txt
+mb_client write holding --ip 127.0.0.1 --unit 0 --value-file registers.txt
+```
 
 On a serial line, station 0 is broadcast. It accepts functions 05, 06, 15, 16, 21, and 22. The client sends the write once, waits 200 ms plus the time to transmit 256 characters, and exits with status 0. No device replies, so it prints that the write is not confirmed. A read, `read-write`, or `diagnostics` to station 0 stops before the port is opened.
 
@@ -217,7 +239,7 @@ mb_client write holding --ip 192.168.1.100 --unit 100 --value 42,43,44
 mb_client write file --ip 127.0.0.1 --addr 1 --group 4:7:0x1234,2
 ```
 
-`read-write` (FC 23) writes first, then reads. `--value` is 1-121 words. `--read-qty` is 1-125 and defaults to 1. `--read-unit` is the first register to read. `--unit` is the first register to write. `--decode` prints only the values just read. The command runs once, because repeating it would write again.
+`read-write` (FC 23) writes first, then reads. `--value` is 1-121 words. `--read-qty` is 1-125 and defaults to 1. `--read-unit` is the first register to read. `--unit` is the first register to write. `--decode` prints only the values just read. `--encode` converts the written values. `--order` and `--swap-bytes` apply to both. The command runs once, because repeating it would write again.
 
 ```bash
 mb_client read-write --ip 127.0.0.1 --addr 1 --read-unit 0 --read-qty 2 --unit 0 --value 9,8 --decode i32

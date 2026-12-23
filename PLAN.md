@@ -401,7 +401,7 @@ Checked against the [WinTECH ModScan32 manual](https://advdownload.advantech.com
 
 - [x] [#8](https://github.com/alfred-hong/mb-rs/issues/8) mb_client：以十六进制显示地址
 - [x] [#9](https://github.com/alfred-hong/mb-rs/issues/9) 客户端与服务端：串口流控
-- [ ] [#10](https://github.com/alfred-hong/mb-rs/issues/10) mb_client：按数据格式写入寄存器，并支持从文件写入
+- [x] [#10](https://github.com/alfred-hong/mb-rs/issues/10) mb_client：按数据格式写入寄存器，并支持从文件写入
 - [ ] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：执行 ModScan 测试脚本
 - [ ] [#2](https://github.com/alfred-hong/mb-rs/issues/2) mb_client：支持 Modbus UDP
 - [ ] [#3](https://github.com/alfred-hong/mb-rs/issues/3) mb_server：支持 Modbus UDP，并建立共用的响应编码

@@ -9,6 +9,7 @@ mod serial;
 mod session;
 mod table;
 mod trace;
+mod values;
 
 use tokio_modbus::client::{Reader, Writer};
 
@@ -19,6 +20,7 @@ use session::{
     Access, connect_to_modbus, each_read, modbus_operation_with_timeout, transport_retries,
 };
 use table::{print_coil_table, print_register_table, write_coil_table};
+use values::{Encoding, PLAIN_WORDS, save_values};
 
 use std::io::Write;
 
@@ -45,6 +47,7 @@ async fn main() -> anyhow::Result<()> {
             ReadArea::Coil {
                 start,
                 qty,
+                save_values: save_path,
                 common,
                 timing,
             } => {
@@ -57,6 +60,13 @@ async fn main() -> anyhow::Result<()> {
                         transport_retries(&common),
                     )
                     .await?;
+                    if let Some(path) = &save_path {
+                        let heading = format!(
+                            "{qty} coil(s) from address {start}, station {}",
+                            common.station()
+                        );
+                        save_values(path, &heading, coils.iter().map(|on| u16::from(*on)))?;
+                    }
                     let mut frame = format!(
                         "Read {} coil(s) (Modbus address: {}):\n",
                         coils.len(),
@@ -95,6 +105,7 @@ async fn main() -> anyhow::Result<()> {
             ReadArea::Holding {
                 start,
                 qty,
+                save_values: save_path,
                 decode,
                 common,
                 timing,
@@ -109,6 +120,13 @@ async fn main() -> anyhow::Result<()> {
                         transport_retries(&common),
                     )
                     .await?;
+                    if let Some(path) = &save_path {
+                        let heading = format!(
+                            "{qty} holding register(s) from address {start}, station {}",
+                            common.station()
+                        );
+                        save_values(path, &heading, registers.iter().copied())?;
+                    }
                     let mut frame = format!(
                         "Read {} holding register(s) (Modbus address: {}):\n",
                         registers.len(),
@@ -195,16 +213,18 @@ async fn main() -> anyhow::Result<()> {
         Command::Write { area } => match area {
             WriteArea::Coil {
                 start,
-                values,
+                source,
+                multiple,
                 common,
             } => {
+                let values = PLAIN_WORDS.source_registers(&source)?;
                 ensure_write_coil_count(values.len())?;
                 let mut client = connect_to_modbus(&common, Access::Write).await?;
 
                 // Convert u16 values to bool values (0 = false, non-zero = true)
                 let bool_values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
 
-                if bool_values.len() == 1 {
+                if bool_values.len() == 1 && !multiple {
                     // Single coil write (FC 5)
                     modbus_operation_with_timeout(
                         async || client.write_single_coil(start, bool_values[0]).await,
@@ -238,13 +258,22 @@ async fn main() -> anyhow::Result<()> {
             }
             WriteArea::Holding {
                 start,
-                values,
+                source,
+                encode,
+                multiple,
                 common,
             } => {
+                let encoding = Encoding {
+                    format: encode.format,
+                    order: encode.order,
+                    swap_bytes: encode.swap_bytes,
+                };
+                encoding.ensure_flags()?;
+                let values = encoding.source_registers(&source)?;
                 ensure_write_register_count(values.len())?;
                 let mut client = connect_to_modbus(&common, Access::Write).await?;
 
-                if values.len() == 1 {
+                if values.len() == 1 && !multiple {
                     // Single register write (FC 6)
                     modbus_operation_with_timeout(
                         async || client.write_single_register(start, values[0]).await,
@@ -340,9 +369,15 @@ async fn main() -> anyhow::Result<()> {
             read_qty,
             start,
             values,
+            encode,
             decode,
             common,
-        } => actions::read_write(&common, read_addr, read_qty, start, &values, &decode).await?,
+        } => {
+            actions::read_write(
+                &common, read_addr, read_qty, start, &values, encode, &decode,
+            )
+            .await?
+        }
         Command::Completions { shell } => {
             let mut command = Cli::command();
             write_completions(shell, &mut command, "mb_client")?;
@@ -425,3 +460,7 @@ mod client_table_tests;
 #[cfg(test)]
 #[path = "client_trace_tests.rs"]
 mod client_trace_tests;
+
+#[cfg(test)]
+#[path = "client_values_tests.rs"]
+mod client_values_tests;

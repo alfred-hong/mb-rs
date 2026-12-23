@@ -103,7 +103,7 @@ Modbus 异常（例如 `IllegalDataAddress`）是设备的回答，不会再次�
 ### 读取
 
 ```bash
-mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|hex|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
+mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--save-values <FILE>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|hex|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
 ```
 
 `--qty` 默认为 1。线圈和离散输入接受 1–2000。保持寄存器和输入寄存器接受 1–125。`0`、超过该上限的数字，或非十进制数量，会在打开连接之前被拒绝。消息会写出范围，例如 `quantity 2001 is outside 1-2000 (FC 01/02)`。
@@ -158,7 +158,7 @@ mb_client read device-id --ip 127.0.0.1 --addr 1 --code specific --object 0
 
 `--decode`、`--order` 和 `--swap-bytes` 适用于 `holding`、`input`、`fifo`、`file` 和 `read-write`。线圈和离散输入读取不接受这些参数。没有 `--decode` 时，表格显示十进制字，`--verbose` 额外增加一列十六进制。有 `--decode` 时，该位置显示解释结果。重复 `--decode` 会为每种格式各打印一张表。
 
-`--swap-bytes` 在解码前交换每个 16 位寄存器内部的两个字节。`--order` 只改变占用多个寄存器的值的寄存器顺序。`--swap-bytes` 和 `--order lsrf` 至少需要一个 `--decode`。
+`--swap-bytes` 在解码前交换每个 16 位寄存器内部的两个字节。`--order` 只改变占用多个寄存器的值的寄存器顺序。`--swap-bytes` 和 `--order lsrf` 至少需要一个 `--decode`，`read-write` 也可以使用 `--encode`。
 
 | `--order` | 含义 |
 | --- | --- |
@@ -188,7 +188,7 @@ mb_client read file --ip 127.0.0.1 --addr 1 --group 4:7:2 --decode u32
 ### 写入
 
 ```bash
-mb_client write <area> --unit <register> [--addr <station>] [--response-timeout <SECONDS>] [--retries <COUNT>] --value <values> [connection options]
+mb_client write <area> --unit <register> [--addr <station>] [--response-timeout <SECONDS>] [--retries <COUNT>] (--value <values> | --value-file <FILE>) [--encode <format>] [--order msrf|lsrf] [--swap-bytes] [--multiple] [connection options]
 ```
 
 单个线圈使用 FC 05。`--value 0` 发送为 `0x0000`（OFF）。其他任何字，例如 `1` 或 `0x0002`，发送为 `0xFF00`（ON）。多个线圈使用 FC 15，为 2–1968 个逗号分隔的字，规则同样是 0 为 OFF、非 0 为 ON。超过 1968 个值会在连接之前被拒绝。
@@ -196,6 +196,28 @@ mb_client write <area> --unit <register> [--addr <station>] [--response-timeout 
 功能码 05 的帧如果值不是 `0x0000` 或 `0xFF00`，返回异常 03，线圈保持不变。`write coil` 不会发送这些其他值。`raw --function 5` 在连接之前拒绝它们，消息为 `coil value must be FF00 or 0000`。
 
 单个保持寄存器使用 FC 06。多个使用 FC 16，最多 123 个字。
+
+`--multiple` 让单个值也使用 FC 15 或 FC 16，适用于只接受这两个功能码的设备。
+
+`--encode` 把 `write holding` 或 `read-write` 的每个值换算成寄存器。不使用它时，一个值就是一个 16 位字。寄存器的排列方式保证使用相同 `--order` 和 `--swap-bytes` 的 `--decode` 能读回该值。123 和 121 的上限按换算后的寄存器计算，因此 FC 16 最多写入 61 个 `f32` 值。超出格式范围的值会在连接之前被拒绝。
+
+| `--encode` | 接受的写法 | 寄存器数 |
+| --- | --- | --- |
+| `bin` | 1–16 位二进制数字，可带 `0b` 和 `_` | 1 |
+| `u16` / `u32` / `u64` | 无符号整数，十进制或 `0x` | 1 / 2 / 4 |
+| `i16` / `i32` / `i64` | 有符号十进制整数 | 1 / 2 / 4 |
+| `f32` / `f64` | `-1.5` 或 `2e3` 这样的十进制数、`nan`、`inf` 或 `-inf` | 2 / 4 |
+
+对 `write holding`，`--swap-bytes` 和 `--order lsrf` 需要 `--encode`。以负数开头的列表要用等号书写：`--value=-1,-2`。
+
+`write coil` 和 `write holding` 可以用 `--value-file <FILE>` 代替 `--value`。文件中的值用逗号、空格或换行分隔，`#` 开始注释。无效的值会连同行号一起报告。`read coil` 和 `read holding` 用 `--save-values <FILE>` 生成这样的文件。它始终保存原始字，线圈则保存 0 和 1，因此写回时不要使用 `--encode`。重复读取时，每个成功的采样都会替换该文件。
+
+```bash
+mb_client write holding --ip 127.0.0.1 --unit 0 --encode f32 --value 1.5,2.25
+mb_client write holding --ip 127.0.0.1 --unit 0 --encode i16 --value=-1,-2
+mb_client read holding --ip 127.0.0.1 --unit 0 --qty 10 --save-values registers.txt
+mb_client write holding --ip 127.0.0.1 --unit 0 --value-file registers.txt
+```
 
 在串行链路上，站号 0 是广播，接受功能码 05、06、15、16、21 和 22。客户端发送一次写入，等待 200 毫秒加上传输 256 个字符的时间，然后以状态 0 退出。没有设备会响应，因此它会提示写入未经确认。对站号 0 的读取、`read-write` 或 `diagnostics` 会在打开串口之前停止。
 
@@ -217,7 +239,7 @@ mb_client write holding --ip 192.168.1.100 --unit 100 --value 42,43,44
 mb_client write file --ip 127.0.0.1 --addr 1 --group 4:7:0x1234,2
 ```
 
-`read-write`（FC 23）先写后读。`--value` 为 1–121 个字。`--read-qty` 为 1–125，默认 1。`--read-unit` 是要读取的第一个寄存器。`--unit` 是要写入的第一个寄存器。`--decode` 只打印刚刚读到的值。该命令只执行一次，因为重复执行会再次写入。
+`read-write`（FC 23）先写后读。`--value` 为 1–121 个字。`--read-qty` 为 1–125，默认 1。`--read-unit` 是要读取的第一个寄存器。`--unit` 是要写入的第一个寄存器。`--decode` 只打印刚刚读到的值。`--encode` 换算写入的值。`--order` 和 `--swap-bytes` 对两者都生效。该命令只执行一次，因为重复执行会再次写入。
 
 ```bash
 mb_client read-write --ip 127.0.0.1 --addr 1 --read-unit 0 --read-qty 2 --unit 0 --value 9,8 --decode i32

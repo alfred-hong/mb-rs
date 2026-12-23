@@ -353,6 +353,64 @@ pub struct ReadTiming {
     pub log: Option<PathBuf>,
 }
 
+/// How to turn a written value into registers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EncodeFormat {
+    /// 1-16 binary digits. `_` between digits is ignored.
+    Bin,
+    /// Unsigned 16-bit integer, decimal or 0x hex.
+    U16,
+    /// Signed 16-bit integer.
+    I16,
+    /// Unsigned 32-bit integer, decimal or 0x hex. Uses two registers.
+    U32,
+    /// Signed 32-bit integer. Uses two registers.
+    I32,
+    /// Unsigned 64-bit integer, decimal or 0x hex. Uses four registers.
+    U64,
+    /// Signed 64-bit integer. Uses four registers.
+    I64,
+    /// IEEE 754 binary32 number, or `nan`, `inf`, `-inf`. Uses two registers.
+    F32,
+    /// IEEE 754 binary64 number, or `nan`, `inf`, `-inf`. Uses four registers.
+    F64,
+}
+
+/// Options that convert written values to registers.
+#[derive(Debug, Clone, clap::Args)]
+pub struct EncodeArgs {
+    /// Convert each value to registers. Without it, values are 16-bit words, decimal or 0x hex.
+    #[arg(long = "encode", value_enum, value_name = "FORMAT")]
+    pub format: Option<EncodeFormat>,
+
+    /// Swap the two bytes inside every 16-bit register after encoding.
+    #[arg(long = "swap-bytes")]
+    pub swap_bytes: bool,
+
+    /// Register order for 32-bit and 64-bit values.
+    #[arg(long = "order", value_enum, default_value = "msrf")]
+    pub order: RegisterOrder,
+}
+
+/// Where the values of a write come from.
+#[derive(Debug, Clone, clap::Args)]
+pub struct ValueSource {
+    /// Value(s), comma-separated. A coil is OFF for 0 and ON for any other word. Write a list
+    /// that starts with a negative number as `--value=-1,-2`.
+    #[arg(
+        long = "value",
+        value_delimiter = ',',
+        num_args = 1..,
+        required_unless_present = "file",
+        allow_negative_numbers = true
+    )]
+    pub values: Vec<String>,
+
+    /// Read the values from a file: separated by commas, spaces, or line breaks, with `#` comments.
+    #[arg(long = "value-file", value_name = "FILE", conflicts_with = "values")]
+    pub file: Option<PathBuf>,
+}
+
 /// Options that reinterpret a register read.
 #[derive(Debug, Clone, clap::Args)]
 pub struct DecodeArgs {
@@ -429,15 +487,20 @@ pub enum Command {
         /// Register to write: decimal PDU, 0x hex, or a 4XXXX holding reference
         #[arg(long = "unit", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         start: u16,
-        /// Values to write before the read (1-121 words, decimal or 0x hex)
+        /// Values to write before the read, comma-separated. At most 121 registers. Write a list
+        /// that starts with a negative number as `--value=-1,-2`.
         #[arg(
             long = "value",
             value_delimiter = ',',
             num_args = 1..,
             required = true,
-            value_parser = crate::address::parse_word
+            allow_negative_numbers = true
         )]
-        values: Vec<u16>,
+        values: Vec<String>,
+        /// Convert each written value to registers. `--order` and `--swap-bytes` apply to the
+        /// written and the read values.
+        #[arg(long, value_enum, value_name = "FORMAT")]
+        encode: Option<EncodeFormat>,
         #[command(flatten)]
         decode: DecodeArgs,
         #[command(flatten)]
@@ -463,6 +526,9 @@ pub enum ReadArea {
         /// Quantity (default 1, max 2000)
         #[arg(long = "qty", default_value_t = 1, value_parser = validate_coil_qty, allow_hyphen_values = true, display_order = 6)]
         qty: u16,
+        /// Save the values to a file that `write coil --value-file` reads. A repeating read keeps the newest sample.
+        #[arg(long = "save-values", value_name = "FILE")]
+        save_values: Option<PathBuf>,
         #[command(flatten)]
         common: Common,
         #[command(flatten)]
@@ -491,6 +557,9 @@ pub enum ReadArea {
         /// Quantity (default 1, max 125)
         #[arg(long = "qty", default_value_t = 1, value_parser = validate_register_qty, allow_hyphen_values = true, display_order = 6)]
         qty: u16,
+        /// Save the values to a file that `write holding --value-file` reads. A repeating read keeps the newest sample.
+        #[arg(long = "save-values", value_name = "FILE")]
+        save_values: Option<PathBuf>,
         #[command(flatten)]
         decode: DecodeArgs,
         #[command(flatten)]
@@ -595,15 +664,11 @@ pub enum WriteArea {
         /// PDU address (decimal or 0x hex) or a 0XXXX reference. 00001 is PDU 0.
         #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_coil_address, allow_hyphen_values = true)]
         start: u16,
-        /// Value(s): 0=OFF, non-zero=ON. Decimal or 0x hex, comma-separated.
-        #[arg(
-            long = "value",
-            value_delimiter = ',',
-            num_args = 1..,
-            required = true,
-            value_parser = crate::address::parse_word
-        )]
-        values: Vec<u16>,
+        #[command(flatten)]
+        source: ValueSource,
+        /// Use FC 15 even for one coil.
+        #[arg(long)]
+        multiple: bool,
         #[command(flatten)]
         common: Common,
     },
@@ -613,15 +678,13 @@ pub enum WriteArea {
         /// PDU address (decimal or 0x hex) or a 4XXXX reference. 40001 is PDU 0.
         #[arg(long = "unit", value_name = "UNIT", value_parser = crate::address::parse_holding_address, allow_hyphen_values = true)]
         start: u16,
-        /// Value(s), decimal or 0x hex, comma-separated. At most 123 words.
-        #[arg(
-            long = "value",
-            value_delimiter = ',',
-            num_args = 1..,
-            required = true,
-            value_parser = crate::address::parse_word
-        )]
-        values: Vec<u16>,
+        #[command(flatten)]
+        source: ValueSource,
+        #[command(flatten)]
+        encode: EncodeArgs,
+        /// Use FC 16 even for one register.
+        #[arg(long)]
+        multiple: bool,
         #[command(flatten)]
         common: Common,
     },

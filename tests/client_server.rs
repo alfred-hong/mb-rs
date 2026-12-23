@@ -708,6 +708,151 @@ fn hex_notation_covers_coil_register_and_decoded_tables() {
 }
 
 #[test]
+fn encoded_writes_read_back_with_the_same_flags() {
+    let server = Server::start(&["--num-holding", "200"]);
+    let port = server.port;
+    let layouts = [
+        &[][..],
+        &["--order", "lsrf"],
+        &["--swap-bytes"],
+        &["--order", "lsrf", "--swap-bytes"],
+    ];
+    for layout in layouts {
+        for (format, value) in [("f32", "--value=-1.5,2.25"), ("i32", "--value=-7,8")] {
+            let write = [
+                "write", "holding", "--unit", "10", "--encode", format, value,
+            ];
+            assert_client_ok(port, &[&write, layout].concat(), "Wrote 4 holding");
+            let read = [
+                "read", "holding", "--unit", "10", "--qty", "4", "--decode", format,
+            ];
+            let text = client_ok(port, &[&read, layout].concat());
+            for expected in value.trim_start_matches("--value=").split(',') {
+                assert!(
+                    text.contains(&format!(" {expected}\n")),
+                    "{layout:?} {text}"
+                );
+            }
+        }
+        let both = [
+            "read-write",
+            "--read-unit",
+            "20",
+            "--read-qty",
+            "2",
+            "--unit",
+            "20",
+            "--value",
+            "-9",
+            "--encode",
+            "i32",
+            "--decode",
+            "i32",
+        ];
+        assert_client_ok(port, &[&both, layout].concat(), "20       -9");
+    }
+    let one = ["write", "holding", "--unit", "0", "--value"];
+    for (rest, needle) in [
+        (&["70000", "--encode", "u16"][..], "u16 value"),
+        (&["70000"], "0-65535"),
+        (&["1", "--swap-bytes"], "require --encode"),
+    ] {
+        assert_client_err(port, &[&one, rest].concat(), needle);
+    }
+    // 62 f32 values need 124 registers.
+    let many = vec!["1"; 62].join(",");
+    assert_client_err(
+        port,
+        &[&one[..], &[&many, "--encode", "f32"]].concat(),
+        "at most 123",
+    );
+}
+
+#[test]
+fn saved_values_can_be_written_back() {
+    let server = Server::start(&["--num-holding", "20", "--num-coils", "20"]);
+    let port = server.port;
+    let path = std::env::temp_dir().join(format!("mb-rs-values-{}.txt", std::process::id()));
+    let file = path.to_str().unwrap();
+
+    client_ok(
+        port,
+        &[
+            "read",
+            "holding",
+            "--unit",
+            "0",
+            "--qty",
+            "2",
+            "--save-values",
+            file,
+        ],
+    );
+    client_ok(
+        port,
+        &["write", "holding", "--unit", "10", "--value-file", file],
+    );
+    let copied = client_ok(port, &["read", "holding", "--unit", "10", "--qty", "2"]);
+    assert!(
+        copied.contains("10       1234") && copied.contains("11       7"),
+        "{copied}"
+    );
+
+    client_ok(
+        port,
+        &[
+            "read",
+            "coil",
+            "--unit",
+            "0",
+            "--qty",
+            "2",
+            "--save-values",
+            file,
+        ],
+    );
+    client_ok(
+        port,
+        &["write", "coil", "--unit", "10", "--value-file", file],
+    );
+    let copied = client_ok(port, &["read", "coil", "--unit", "10", "--qty", "2"]);
+    assert!(
+        copied.contains("10       ON") && copied.contains("11       OFF"),
+        "{copied}"
+    );
+
+    let write = ["write", "holding", "--unit", "0", "--value-file", file];
+    std::fs::write(&path, "1\nfive\n").unwrap();
+    assert_client_err(port, &write, "line 2");
+    assert_client_err(
+        port,
+        &[&write[..], &["--value", "1"]].concat(),
+        "cannot be used with",
+    );
+    let _ = std::fs::remove_file(&path);
+    assert_client_err(port, &write, "reading");
+}
+
+#[test]
+fn multiple_uses_the_multiple_write_function_for_one_value() {
+    let server = Server::start(&[]);
+    for (area, single, multiple) in [("coil", "05", "0F"), ("holding", "06", "10")] {
+        let write = [
+            "write", area, "--unit", "0", "--value", "1", "--addr", "1", "-v",
+        ];
+        for (extra, function) in [(&[][..], single), (&["--multiple"], multiple)] {
+            let output = run_client(server.port, &[&write, extra].concat());
+            expect_ok(&output);
+            let frames = stderr(&output).to_uppercase();
+            assert!(
+                frames.contains(&format!(" 01 {function} 00 00")),
+                "{frames}"
+            );
+        }
+    }
+}
+
+#[test]
 fn verbose_client_prints_frame_bytes() {
     let server = Server::start(&[]);
     let output = run_client(

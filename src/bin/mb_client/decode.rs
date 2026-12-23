@@ -95,7 +95,6 @@ pub fn write_decoded(
     options: &DecodeArgs,
     style: AddressStyle,
 ) -> anyhow::Result<()> {
-    ensure_decode_flags(options)?;
     if options.formats.is_empty() || words.is_empty() {
         return Ok(());
     }
