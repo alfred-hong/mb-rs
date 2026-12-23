@@ -43,4 +43,7 @@ fn modicon_addresses_use_five_digits_then_six() {
     assert_eq!(format_address(AddressStyle::Modicon(0), 0), "00001");
     assert_eq!(format_address(AddressStyle::Modicon(4), 9998), "49999");
     assert_eq!(format_address(AddressStyle::Modicon(4), 9999), "410000");
+    assert_eq!(format_address(AddressStyle::Hex, 0), "0x0000");
+    assert_eq!(format_address(AddressStyle::Hex, 100), "0x0064");
+    assert_eq!(format_address(AddressStyle::Hex, 65535), "0xFFFF");
 }

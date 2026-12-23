@@ -6,6 +6,8 @@ pub enum AddressStyle {
     /// The numeric protocol address, starting at 0.
     #[default]
     Pdu,
+    /// The protocol address as four hexadecimal digits.
+    Hex,
     /// Five digits through offset 9999, then six digits. `prefix` is 0, 1, 3, or 4.
     Modicon(u8),
 }
@@ -17,6 +19,7 @@ pub fn format_address(style: AddressStyle, pdu: u32) -> String {
     };
     match style {
         AddressStyle::Pdu => point.to_string(),
+        AddressStyle::Hex => format!("0x{point:04X}"),
         AddressStyle::Modicon(prefix) => {
             let offset = u32::from(point) + 1;
             if offset <= 9_999 {

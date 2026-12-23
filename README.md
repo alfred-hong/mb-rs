@@ -81,7 +81,7 @@ Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, o
 | `--response-timeout <SECONDS>` | Wait for the connection and for each response. Default 5. Separate from `--timeout` |
 | `--retries <COUNT>` | Extra attempts after a timeout or a broken connection. Default 2 |
 | `--verbose`, `-v` | Print each transmitted and received frame, prefixed `tx` and `rx` |
-| `--notation <pdu\|modicon>` | Address column. `pdu` is the default. `modicon` prints `00001`, `10001`, `30001`, and `40001`. Offsets above 9999 use six digits, so PDU 9999 is `410000` |
+| `--notation <pdu\|hex\|modicon>` | Address column. `pdu` is the default. `hex` prints the same address as `0x0064`. `modicon` prints `00001`, `10001`, `30001`, and `40001`. Offsets above 9999 use six digits, so PDU 9999 is `410000` |
 
 ### Retries
 
@@ -100,7 +100,7 @@ A reply whose quantity, address, or echoed value differs from the request is an 
 ### Reads
 
 ```bash
-mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
+mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|hex|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
 ```
 
 `--qty` defaults to 1. Coils and discrete inputs accept 1-2000. Holding and input registers accept 1-125. `0`, a number above that limit, or a non-decimal quantity is rejected before a connection is opened. The message names the range, for example `quantity 2001 is outside 1-2000 (FC 01/02)`.

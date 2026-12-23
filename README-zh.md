@@ -81,7 +81,7 @@ mb_server completions bash
 | `--response-timeout <SECONDS>` | 等待连接和每次响应的秒数。默认 5。与 `--timeout` 不同 |
 | `--retries <COUNT>` | 超时或连接中断后的额外尝试次数。默认 2 |
 | `--verbose`、`-v` | 打印每个发送和接收的帧，前缀分别为 `tx` 和 `rx` |
-| `--notation <pdu\|modicon>` | 地址列。默认 `pdu`。`modicon` 打印 `00001`、`10001`、`30001`、`40001`。偏移超过 9999 时使用六位数字，因此 PDU 9999 显示为 `410000` |
+| `--notation <pdu\|hex\|modicon>` | 地址列。默认 `pdu`。`hex` 把同一地址显示为 `0x0064`。`modicon` 打印 `00001`、`10001`、`30001`、`40001`。偏移超过 9999 时使用六位数字，因此 PDU 9999 显示为 `410000` |
 
 ### 重试
 
@@ -100,7 +100,7 @@ Modbus 异常（例如 `IllegalDataAddress`）是设备的回答，不会再次�
 ### 读取
 
 ```bash
-mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
+mb_client read <area> --unit <register> [--addr <station>] [--qty <quantity>] [--timeout <SECONDS>] [--interval <MILLISECONDS>] [--log <FILE>] [--notation pdu|hex|modicon] [--response-timeout <SECONDS>] [--retries <COUNT>] [--decode <format>...] [--order msrf|lsrf] [--swap-bytes] [connection options]
 ```
 
 `--qty` 默认为 1。线圈和离散输入接受 1–2000。保持寄存器和输入寄存器接受 1–125。`0`、超过该上限的数字，或非十进制数量，会在打开连接之前被拒绝。消息会写出范围，例如 `quantity 2001 is outside 1-2000 (FC 01/02)`。

@@ -681,6 +681,33 @@ fn modicon_notation_prints_the_area_reference() {
 }
 
 #[test]
+fn hex_notation_covers_coil_register_and_decoded_tables() {
+    let server = Server::start(&["--num-holding", "200"]);
+    let port = server.port;
+    let write = ["write", "holding", "--unit", "100", "--value", "5,6"];
+    let hex = ["--notation", "hex"];
+    for (args, needle) in [
+        (
+            &["read", "coil", "--unit", "0", "--qty", "2"][..],
+            "0x0001   OFF",
+        ),
+        (&write, "0x0065   6"),
+        (
+            &["read", "holding", "--unit", "100", "--qty", "2"],
+            "0x0064   5",
+        ),
+        (
+            &[
+                "read", "holding", "--unit", "100", "--qty", "2", "--decode", "u16",
+            ],
+            "0x0065   6",
+        ),
+    ] {
+        assert_client_ok(port, &[args, &hex].concat(), needle);
+    }
+}
+
+#[test]
 fn verbose_client_prints_frame_bytes() {
     let server = Server::start(&[]);
     let output = run_client(

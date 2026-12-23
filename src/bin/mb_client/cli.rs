@@ -171,7 +171,7 @@ pub struct Common {
     )]
     pub retries: u32,
 
-    /// Address column. `pdu` prints the protocol address. `modicon` prints 00001, 10001, 30001, or 40001.
+    /// Address column. `pdu` prints the protocol address. `hex` prints it as 0x0064. `modicon` prints 00001, 10001, 30001, or 40001.
     #[arg(long, value_enum, default_value = "pdu", display_order = 10)]
     pub notation: AddressNotation,
 
@@ -206,6 +206,9 @@ pub enum AddressNotation {
     #[default]
     #[value(name = "pdu")]
     Pdu,
+    /// Protocol address as four hexadecimal digits, such as 0x0064.
+    #[value(name = "hex")]
+    Hex,
     /// Classic area reference: coils 0XXXX, discrete inputs 1XXXX, input registers 3XXXX, holding registers 4XXXX.
     #[value(name = "modicon")]
     Modicon,

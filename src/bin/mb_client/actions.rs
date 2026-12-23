@@ -38,6 +38,7 @@ pub fn ensure_read_write_count(count: usize) -> anyhow::Result<()> {
 pub fn area_style(notation: AddressNotation, prefix: u8) -> AddressStyle {
     match notation {
         AddressNotation::Pdu => AddressStyle::Pdu,
+        AddressNotation::Hex => AddressStyle::Hex,
         AddressNotation::Modicon => AddressStyle::Modicon(prefix),
     }
 }
