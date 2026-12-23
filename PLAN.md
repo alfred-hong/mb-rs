@@ -246,7 +246,7 @@ Decisions recorded here:
 Do not implement these in this round.
 
 - [ ] Modbus ASCII
-- [ ] Modbus UDP
+- [x] Modbus UDP
 - [ ] RS-485 RTS around each RTU response
 - [ ] Configurable RTU inter-frame gap tolerance
 - [x] Functions 08, 20, and 21 on serial RTU and on RTU over TCP. Done with the server's own framing, see "Specification compliance fixes"
@@ -273,7 +273,7 @@ A later check of rs-modbus 2.0, rmodbus 0.12, rodbus 1.5, and rusty-modbus-codec
 - [x] ModScan test script (`mb_client script`), in the seven-field format of the manual. A line that asks for a bad CRC is skipped
 - [x] Shell completion scripts for `mb_client` and `mb_server`
 - [x] Log timestamps use `jiff` and stay `YYYY-MM-DDTHH:MM:SSZ`
-- [ ] ASCII, UDP, and RS-485 RTS timing stay deferred with the server. The current library does not provide them
+- [ ] ASCII and RS-485 RTS timing (#6, #7)
 
 ## Packaging check
 
@@ -404,7 +404,7 @@ Checked against the [WinTECH ModScan32 manual](https://advdownload.advantech.com
 - [x] [#10](https://github.com/alfred-hong/mb-rs/issues/10) mb_client：按数据格式写入寄存器，并支持从文件写入
 - [x] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：执行 ModScan 测试脚本
 - [x] [#2](https://github.com/alfred-hong/mb-rs/issues/2) mb_client：支持 Modbus UDP
-- [ ] [#3](https://github.com/alfred-hong/mb-rs/issues/3) mb_server：支持 Modbus UDP，并建立共用的响应编码
+- [x] [#3](https://github.com/alfred-hong/mb-rs/issues/3) mb_server：支持 Modbus UDP，并建立共用的响应编码
 - [x] [#4](https://github.com/alfred-hong/mb-rs/issues/4) mb_server：RTU 与 RTU over TCP 接收 FC 08/20/21
 - [ ] [#5](https://github.com/alfred-hong/mb-rs/issues/5) mb_server：可配置的 RTU 帧间隔
 - [ ] [#6](https://github.com/alfred-hong/mb-rs/issues/6) 客户端与服务端：支持 Modbus ASCII

@@ -334,7 +334,7 @@ end
 
 ## 服务器
 
-`mb_server` 是 Modbus TCP、RTU 和 RTU over TCP 的内存服务器。不带参数时监听 `0.0.0.0:502`，并应答站号 1。
+`mb_server` 是 Modbus TCP、UDP、RTU 和 RTU over TCP 的内存服务器。不带参数时监听 `0.0.0.0:502`，并应答站号 1。
 
 ```bash
 mb_server
@@ -342,6 +342,7 @@ mb_server --port 5020 --modbus_address 1 --modbus_address 2
 mb_server --ip 127.0.0.1 --port 5020 --idle-timeout 12 --verbose
 mb_server --device /dev/ttyUSB0 --baud 9600 --parity even --stop-bits 1 --data-bits 8 --addr 1
 mb_server --rtu-over-tcp --port 5020
+mb_server --udp --port 5020
 mb_server --csv map.csv
 mb_server --delay-ms 50 --exception-function 6 --exception-code 2
 mb_server --silence-writes
@@ -352,13 +353,14 @@ mb_server --num-coils 1000 --num-discrete 1000 --num-holding 500 --num-input 500
 
 重复 `--modbus_address` 或 `--addr` 可服务多个站号。这些站号共享同一块内存映像，列表在进程运行期间保持不变。站号 0 是广播地址，不能被选为服务站。未列出的站号得不到响应。
 
-在 Modbus TCP 上，站号 0 和 255 表示服务器本身，始终会应答。在串口 RTU 和 RTU over TCP 上，站号 0 是广播。广播写入更新共享映像，不发送响应，广播读取得不到响应。
+在 Modbus TCP 和 UDP 上，站号 0 和 255 表示服务器本身，始终会应答。在串口 RTU 和 RTU over TCP 上，站号 0 是广播。广播写入更新共享映像，不发送响应，广播读取得不到响应。
 
-完整但格式错误的请求（例如字节数不符）返回异常 03。在 TCP 上，协议号不为 0 的帧会被忽略，长度字段超出 2–254 会关闭连接。在 RTU 上，CRC 错误的帧会被计数并丢弃，下一个请求照常处理。串口在服务期间发生故障时，进程报错退出。
+完整但格式错误的请求（例如字节数不符）返回异常 03。在 TCP 上，协议号不为 0 的帧会被忽略，长度字段超出 2–254 会关闭连接。在 UDP 上，不是正好一帧的数据报会被忽略。在 RTU 上，CRC 错误的帧会被计数并丢弃，下一个请求照常处理。串口在服务期间发生故障时，进程报错退出。
 
 监听方式按下面选择：
 
 - `--device` 在该串口上打开 Modbus RTU。
+- `--udp` 提供 Modbus UDP，默认地址和端口相同。它不能与 `--device`、`--rtu-over-tcp` 或 `--idle-timeout` 同时使用。
 - `--rtu-over-tcp` 在 TCP 上提供 RTU 帧。`--ip` 默认 `0.0.0.0`，`--port` 默认 502。
 - `--ip`，或者既没有 `--ip` 也没有 `--device`，提供 Modbus TCP。默认地址是 `0.0.0.0` 端口 502。
 - `--device` 与 `--ip` 或 `--rtu-over-tcp` 同时使用是错误。
@@ -385,7 +387,7 @@ coil,0,1
 
 `--num-*` 窗口之外的地址返回异常 02。CSV 只设置窗口内的值，不会从窗口中去掉地址。
 
-`--verbose` 为每个请求打印一行：`station=1 fc=0x03 addr=0 qty=4 result=ok from 127.0.0.1:54321`。`--delay-ms` 在正常请求保存之后、发送响应之前等待。`--exception-function` 与 `--exception-code` 2、3 或 4 一起使用时，用该异常回答对应功能，并且不改变内存。其他功能照常执行。`--silence-writes` 接受写入，不保存任何内容，也不发送响应。
+`--verbose` 为每个请求打印一行：`station=1 fc=0x03 addr=0 qty=4 result=ok from 127.0.0.1:54321`。`--delay-ms` 在正常请求保存之后、发送响应之前等待。在 UDP 上它不会耽误其他请求。`--exception-function` 与 `--exception-code` 2、3 或 4 一起使用时，用该异常回答对应功能，并且不改变内存。其他功能照常执行。`--silence-writes` 接受写入，不保存任何内容，也不发送响应。
 
 监听地址、站号列表、快照路径、延迟、强制异常和静默设置在启动后保持不变。
 
@@ -393,7 +395,7 @@ coil,0,1
 
 应用行为遵循 MODBUS Application Protocol Specification V1.1b3。串行链路成帧和 TCP MBAP 头在配套的实现指南中规定。
 
-客户端和内存服务器在 TCP、RTU 和 RTU over TCP 上实现了 V1.1b3 中除 43/13 以外的全部公开功能码。串行链路满足串行链路指南的 Basic 等级。数量限制与规范一致：线圈和离散输入 1–2000，寄存器读取 1–125，FC 15 最多 1968 个线圈，FC 16 最多 123 个寄存器，FC 23 写入最多 121 个寄存器。
+客户端和内存服务器在 TCP、UDP、RTU 和 RTU over TCP 上实现了 V1.1b3 中除 43/13 以外的全部公开功能码。串行链路满足串行链路指南的 Basic 等级。数量限制与规范一致：线圈和离散输入 1–2000，寄存器读取 1–125，FC 15 最多 1968 个线圈，FC 16 最多 123 个寄存器，FC 23 写入最多 121 个寄存器。
 
 | 功能码 | 命令 | 说明 |
 | --- | --- | --- |
@@ -423,7 +425,6 @@ coil,0,1
 客户端使用 tokio-modbus 0.17.0，并自行检查每个响应。服务器使用自己的成帧、请求解析和响应编码。下列项目不在本版本中。除最后一项外，都以 [issue](https://github.com/alfred-hong/mb-rs/issues) 跟踪。
 
 - Modbus ASCII
-- 服务器的 Modbus UDP
 - 每条 RTU 响应前后的 RS-485 RTS
 - 可配置的 RTU 帧间间隔
 - FC 43/13 CANopen 通用参考。V1.1b3 把 MEI 类型 13 分配给 CiA，且未公布载荷。服务器返回异常 01。

@@ -8,15 +8,15 @@ use std::{net::IpAddr, path::PathBuf};
     name = "mb_server",
     author,
     version,
-    about = "Modbus TCP and RTU memory server",
+    about = "Modbus TCP, UDP, and RTU memory server",
     after_help = "EXAMPLES:\n    mb_server\n    mb_server --port 5020 --modbus_address 1 --modbus_address 2\n    mb_server --rtu-over-tcp --port 5020\n    mb_server --device /dev/ttyUSB0 --addr 1"
 )]
 pub struct Cli {
-    /// IP address to bind to (TCP only)
+    /// IP address to bind to (TCP and UDP)
     #[arg(long, value_parser = clap::value_parser!(IpAddr), conflicts_with = "device", display_order = 1)]
     pub ip: Option<IpAddr>,
 
-    /// Port to listen on (TCP only)
+    /// Port to listen on (TCP and UDP)
     #[arg(long, default_value_t = 502, display_order = 2)]
     pub port: u16,
 
@@ -118,6 +118,14 @@ pub struct Cli {
     /// Serve Modbus RTU frames on the TCP port instead of Modbus TCP
     #[arg(long = "rtu-over-tcp", conflicts_with = "device", display_order = 20)]
     pub rtu_over_tcp: bool,
+
+    /// Serve Modbus UDP: one Modbus TCP frame in each datagram
+    #[arg(
+        long,
+        conflicts_with_all = ["device", "rtu_over_tcp", "idle_timeout"],
+        display_order = 20
+    )]
+    pub udp: bool,
 
     /// `mb_server completions <shell>` prints a completion script and exits.
     #[command(subcommand)]

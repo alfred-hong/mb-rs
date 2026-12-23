@@ -223,23 +223,29 @@ async fn test_modbus_service_ignores_other_unit_ids() {
 fn test_server_listen_defaults_to_all_interfaces() {
     let ip = "127.0.0.1".parse().unwrap();
     assert_eq!(
-        server_listen(Some(ip), None, false).unwrap(),
+        server_listen(Some(ip), None, false, false).unwrap(),
         ServerListen::Tcp(ip)
     );
     assert_eq!(
-        server_listen(None, Some(PathBuf::from("/dev/ttyUSB0")), false).unwrap(),
+        server_listen(None, Some(PathBuf::from("/dev/ttyUSB0")), false, false).unwrap(),
         ServerListen::Rtu(PathBuf::from("/dev/ttyUSB0"))
     );
     assert_eq!(
-        server_listen(None, None, false).unwrap(),
+        server_listen(None, None, false, false).unwrap(),
         ServerListen::Tcp(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     );
     assert_eq!(
-        server_listen(None, None, true).unwrap(),
+        server_listen(None, None, true, false).unwrap(),
         ServerListen::RtuOverTcp(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     );
-    assert!(server_listen(Some(ip), Some(PathBuf::from("/dev/ttyUSB0")), false).is_err());
-    assert!(server_listen(None, Some(PathBuf::from("/dev/ttyUSB0")), true).is_err());
+    assert!(server_listen(Some(ip), Some(PathBuf::from("/dev/ttyUSB0")), false, false).is_err());
+    assert!(server_listen(None, Some(PathBuf::from("/dev/ttyUSB0")), true, false).is_err());
+    assert_eq!(
+        server_listen(Some(ip), None, false, true).unwrap(),
+        ServerListen::Udp(ip)
+    );
+    assert!(server_listen(None, Some(PathBuf::from("/dev/ttyUSB0")), false, true).is_err());
+    assert!(server_listen(None, None, true, true).is_err());
 }
 
 #[tokio::test]
@@ -331,10 +337,6 @@ async fn delay_waits_before_a_normal_response() {
     policy.delay = Duration::from_millis(40);
     let service = ModbusService::new(data, &policy);
     let started = std::time::Instant::now();
-    service
-        .call(1, Request::ReadHoldingRegisters(0, 1))
-        .await
-        .unwrap()
-        .unwrap();
+    service.respond(1, &[3, 0, 0, 0, 1]).await.unwrap();
     assert!(started.elapsed() >= Duration::from_millis(30));
 }

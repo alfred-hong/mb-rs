@@ -18,21 +18,28 @@ pub struct ServerRuntime {
     pub silence_writes: bool,
 }
 
-/// TCP, RTU-over-TCP, or serial RTU listener.
+/// TCP, UDP, RTU-over-TCP, or serial RTU listener.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ServerListen {
     Tcp(IpAddr),
+    Udp(IpAddr),
     RtuOverTcp(IpAddr),
     Rtu(PathBuf),
 }
 
-/// Select the listener. No `--device` means TCP, or RTU over TCP when asked.
-/// The default TCP address is `0.0.0.0`.
+/// Select the listener. No `--device` means TCP, or UDP or RTU over TCP when asked.
+/// The default address is `0.0.0.0`.
 pub fn server_listen(
     ip: Option<IpAddr>,
     device: Option<PathBuf>,
     rtu_over_tcp: bool,
+    udp: bool,
 ) -> anyhow::Result<ServerListen> {
+    if udp && (device.is_some() || rtu_over_tcp) {
+        return Err(anyhow::anyhow!(
+            "Cannot combine --udp with --device or --rtu-over-tcp"
+        ));
+    }
     if device.is_some() && (ip.is_some() || rtu_over_tcp) {
         return Err(anyhow::anyhow!(
             "Cannot combine --device with --ip or --rtu-over-tcp"
@@ -42,7 +49,9 @@ pub fn server_listen(
         return Ok(ServerListen::Rtu(device));
     }
     let ip = ip.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    if rtu_over_tcp {
+    if udp {
+        Ok(ServerListen::Udp(ip))
+    } else if rtu_over_tcp {
         Ok(ServerListen::RtuOverTcp(ip))
     } else {
         Ok(ServerListen::Tcp(ip))
@@ -200,8 +209,22 @@ impl ModbusService {
         self
     }
 
-    /// Answer one request PDU. `None` means nothing is sent.
+    /// Answer one request PDU after the configured delay. `None` means nothing is sent.
     pub async fn respond(&self, station: u8, pdu: &[u8]) -> Option<Vec<u8>> {
+        let reply = self.prepare(station, pdu).await?;
+        self.wait_delay().await;
+        Some(reply)
+    }
+
+    /// The time between applying a request and sending its response.
+    pub async fn wait_delay(&self) {
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
+    }
+
+    /// Apply one request PDU now. The caller sends the response after the delay.
+    pub async fn prepare(&self, station: u8, pdu: &[u8]) -> Option<Vec<u8>> {
         let (&function, body) = pdu.split_first()?;
         let decoded = crate::pdu::decode_request(pdu);
         let logged = self.verbose.then(|| {
@@ -249,9 +272,6 @@ impl ModbusService {
         );
         if broadcast {
             return Ok(None);
-        }
-        if !matches!(outcome, Ok(None)) && !self.delay.is_zero() {
-            tokio::time::sleep(self.delay).await;
         }
         outcome
     }

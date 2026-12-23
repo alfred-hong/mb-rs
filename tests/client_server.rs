@@ -939,6 +939,165 @@ fn udp_needs_an_ip_address() {
     }
 }
 
+/// Run every public function against a fresh server with at least 200 points in each area.
+fn check_every_public_function(run: impl Fn(&[&str]) -> Output) {
+    for (args, needle) in [
+        (&["write", "coil", "--unit", "0", "--value", "1"][..], "ON"),
+        (
+            &["write", "coil", "--unit", "1", "--value", "0,1"],
+            "Wrote 2",
+        ),
+        (
+            &["read", "coil", "--unit", "0", "--qty", "3"],
+            "2        ON",
+        ),
+        (&["read", "discrete", "--unit", "0"], "OFF"),
+        (
+            &["write", "holding", "--unit", "0", "--value", "2"],
+            "Wrote",
+        ),
+        (
+            &["write", "holding", "--unit", "1", "--value", "18,9"],
+            "Wrote 2",
+        ),
+        (
+            &["read", "holding", "--unit", "0", "--qty", "125"],
+            "2        9",
+        ),
+        (&["read", "input", "--unit", "0"], "Read 1"),
+        (&["read", "exception-status"], "coil 0: ON"),
+        (
+            &["diagnostics", "--sub", "echo", "--data", "0xA537"],
+            "0xA537",
+        ),
+        (&["read", "event-counter"], "ready"),
+        (&["read", "event-log"], "receive"),
+        (&["read", "server-id"], "mb-rs"),
+        (&["write", "file", "--group", "4:7:1711,2"], "Wrote 1 file"),
+        (&["read", "file", "--group", "4:7:2"], "1711"),
+        (&["read", "fifo", "--unit", "0"], "count 2"),
+        (
+            &[
+                "write", "mask", "--unit", "1", "--and", "0xF2", "--or", "0x25",
+            ],
+            "Mask",
+        ),
+        (
+            &[
+                "read-write",
+                "--read-unit",
+                "1",
+                "--unit",
+                "3",
+                "--value",
+                "5",
+            ],
+            "1        23",
+        ),
+        (&["read", "device-id", "--code", "regular"], "VendorUrl"),
+    ] {
+        let text = expect_ok(&run(&[args, &["--addr", "1"]].concat()));
+        assert!(text.contains(needle), "{args:?}: {text}");
+    }
+    let unknown = run(&["raw", "--function", "65", "--addr", "1"]);
+    assert!(stderr(&unknown).contains("IllegalFunction"), "{unknown:?}");
+}
+
+const LARGE: [&str; 8] = [
+    "--num-coils",
+    "200",
+    "--num-discrete",
+    "200",
+    "--num-holding",
+    "200",
+    "--num-input",
+    "200",
+];
+
+#[test]
+fn every_public_function_works_over_udp() {
+    let mut server = Server::start(&[&LARGE[..], &["--udp"]].concat());
+    let port = server.port;
+    check_every_public_function(|args| run_client(port, &[args, &["--udp"]].concat()));
+    let write = ["write", "holding", "--unit", "9", "--value", "99", "--udp"];
+    assert_client_ok(port, &write, "Wrote");
+    let csv = server.csv.clone();
+    server.stop_and_keep_snapshot();
+    let saved = std::fs::read_to_string(csv).unwrap();
+    assert!(saved.contains("holding,9,99\n"), "{saved}");
+}
+
+#[test]
+fn udp_server_drops_malformed_datagrams_and_delays_only_the_response() {
+    let server = Server::start(&["--udp", "--delay-ms", "500"]);
+    let peer = || {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.connect(("127.0.0.1", server.port)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        socket
+    };
+    let (first, second) = (peer(), peer());
+    let read = [0, 1, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1];
+    first.send(&read[..11]).unwrap();
+    first.send(&[&read[..], &[0]].concat()).unwrap();
+    first.send(&[0, 1, 0, 1, 0, 6, 1, 3, 0, 0, 0, 1]).unwrap();
+    first.send(&[0; 400]).unwrap();
+    // Station 9 is not served.
+    first.send(&[0, 1, 0, 0, 0, 6, 9, 3, 0, 0, 0, 1]).unwrap();
+
+    let started = Instant::now();
+    for transaction in 2..7 {
+        let mut request = read;
+        request[1] = transaction;
+        first.send(&request).unwrap();
+        second.send(&request).unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut buf = [0u8; 300];
+    for _ in 2..7 {
+        let size = first.recv(&mut buf).unwrap();
+        assert_eq!(buf[2..size], [0, 0, 0, 5, 1, 3, 2, 0x04, 0xD2]);
+        seen.push(buf[1]);
+        second.recv(&mut buf).unwrap();
+    }
+    seen.sort();
+    assert_eq!(seen, [2, 3, 4, 5, 6]);
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
+    assert!(elapsed < Duration::from_millis(1500), "{elapsed:?}");
+}
+
+#[test]
+fn udp_server_applies_faults_like_tcp() {
+    let udp = ["--udp", "--response-timeout", "1", "--retries", "0"];
+    let write = [
+        &["write", "holding", "--unit", "0", "--value", "5"][..],
+        &udp,
+    ]
+    .concat();
+    let forced = Server::start(&[
+        "--udp",
+        "--exception-function",
+        "6",
+        "--exception-code",
+        "4",
+    ]);
+    assert_client_err(forced.port, &write, "ServerDeviceFailure");
+    let silent = Server::start(&["--udp", "--silence-writes"]);
+    expect_no_response(&run_client(silent.port, &write));
+    let read = [&["read", "holding", "--unit", "0"][..], &udp].concat();
+    assert_client_ok(silent.port, &read, "0        1234");
+    for other in [
+        &["--rtu-over-tcp"][..],
+        &["--device", "/dev/null"],
+        &["--idle-timeout", "1"],
+    ] {
+        expect_server_rejects(&[&["--udp"][..], other].concat(), "cannot be used with");
+    }
+}
+
 fn script_file(name: &str, text: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("mb-rs-{name}-{}.csv", std::process::id()));
     std::fs::write(&path, text).unwrap();
@@ -1867,66 +2026,7 @@ mod serial {
     #[test]
     fn every_public_function_works_over_rtu() {
         let line = Line::start();
-        for (args, needle) in [
-            (&["write", "coil", "--unit", "0", "--value", "1"][..], "ON"),
-            (
-                &["write", "coil", "--unit", "1", "--value", "0,1"],
-                "Wrote 2",
-            ),
-            (
-                &["read", "coil", "--unit", "0", "--qty", "3"],
-                "2        ON",
-            ),
-            (&["read", "discrete", "--unit", "0"], "OFF"),
-            (
-                &["write", "holding", "--unit", "0", "--value", "2"],
-                "Wrote",
-            ),
-            (
-                &["write", "holding", "--unit", "1", "--value", "18,9"],
-                "Wrote 2",
-            ),
-            (
-                &["read", "holding", "--unit", "0", "--qty", "125"],
-                "2        9",
-            ),
-            (&["read", "input", "--unit", "0"], "Read 1"),
-            (&["read", "exception-status"], "coil 0: ON"),
-            (
-                &["diagnostics", "--sub", "echo", "--data", "0xA537"],
-                "0xA537",
-            ),
-            (&["read", "event-counter"], "ready"),
-            (&["read", "event-log"], "receive"),
-            (&["read", "server-id"], "mb-rs"),
-            (&["write", "file", "--group", "4:7:1711,2"], "Wrote 1 file"),
-            (&["read", "file", "--group", "4:7:2"], "1711"),
-            (&["read", "fifo", "--unit", "0"], "count 2"),
-            (
-                &[
-                    "write", "mask", "--unit", "1", "--and", "0xF2", "--or", "0x25",
-                ],
-                "Mask",
-            ),
-            (
-                &[
-                    "read-write",
-                    "--read-unit",
-                    "1",
-                    "--unit",
-                    "3",
-                    "--value",
-                    "5",
-                ],
-                "1        23",
-            ),
-            (&["read", "device-id", "--code", "regular"], "VendorUrl"),
-        ] {
-            let text = expect_ok(&line.client(&[args, &["--addr", "1"]].concat()));
-            assert!(text.contains(needle), "{args:?}: {text}");
-        }
-        let unknown = line.client(&["raw", "--function", "65", "--addr", "1"]);
-        assert!(stderr(&unknown).contains("IllegalFunction"), "{unknown:?}");
+        check_every_public_function(|args| line.client(args));
     }
 
     #[test]

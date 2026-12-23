@@ -17,7 +17,7 @@ use clap::{CommandFactory, Parser};
 use cli::{Cli, Command, forced_fault, served_stations};
 use runtime::{ModbusData, ServerListen, ServerRuntime, server_listen};
 use serial::SerialSettings;
-use serve::{open_serial, run_rtu_over_tcp_server, run_rtu_server, run_tcp_server};
+use serve::{open_serial, run_rtu_over_tcp_server, run_rtu_server, run_tcp_server, run_udp_server};
 use snapshot::{load_file, save_file};
 
 #[tokio::main]
@@ -30,7 +30,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let stations = served_stations(&cli.units)?;
     let forced = forced_fault(cli.exception_function, cli.exception_code)?;
-    let listen = server_listen(cli.ip, cli.device.clone(), cli.rtu_over_tcp)?;
+    let listen = server_listen(cli.ip, cli.device.clone(), cli.rtu_over_tcp, cli.udp)?;
     let data = Arc::new(tokio::sync::RwLock::new(ModbusData::new(
         cli.num_coils,
         cli.num_discrete,
@@ -57,6 +57,10 @@ async fn main() -> anyhow::Result<()> {
         ServerListen::Tcp(ip_addr) => {
             println!("Starting Modbus TCP server on {ip_addr}:{}", cli.port);
             run_tcp_server(ip_addr, cli.port, runtime, served).await
+        }
+        ServerListen::Udp(ip_addr) => {
+            println!("Starting Modbus UDP server on {ip_addr}:{}", cli.port);
+            run_udp_server(ip_addr, cli.port, runtime, served).await
         }
         ServerListen::RtuOverTcp(ip_addr) => {
             println!(

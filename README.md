@@ -334,7 +334,7 @@ The manual's own example expects exception 02 for a read of 1000 registers. The 
 
 ## Server
 
-`mb_server` is a memory server for Modbus TCP, RTU, and RTU over TCP. With no arguments it listens on `0.0.0.0:502` and answers station 1.
+`mb_server` is a memory server for Modbus TCP, UDP, RTU, and RTU over TCP. With no arguments it listens on `0.0.0.0:502` and answers station 1.
 
 ```bash
 mb_server
@@ -342,6 +342,7 @@ mb_server --port 5020 --modbus_address 1 --modbus_address 2
 mb_server --ip 127.0.0.1 --port 5020 --idle-timeout 12 --verbose
 mb_server --device /dev/ttyUSB0 --baud 9600 --parity even --stop-bits 1 --data-bits 8 --addr 1
 mb_server --rtu-over-tcp --port 5020
+mb_server --udp --port 5020
 mb_server --csv map.csv
 mb_server --delay-ms 50 --exception-function 6 --exception-code 2
 mb_server --silence-writes
@@ -352,13 +353,14 @@ The server uses the same TCP and RTU flags as the client, with the same serial d
 
 Repeat `--modbus_address` or `--addr` to serve more than one station. Those stations share one memory image, and the list stays fixed for the process. Station 0 is the broadcast address and cannot be selected. Any id that was not listed gets no response.
 
-On Modbus TCP, stations 0 and 255 mean the server itself and are always answered. On serial RTU and RTU over TCP, station 0 is broadcast. A broadcast write updates the shared image and sends no response, and a broadcast read gets no response.
+On Modbus TCP and UDP, stations 0 and 255 mean the server itself and are always answered. On serial RTU and RTU over TCP, station 0 is broadcast. A broadcast write updates the shared image and sends no response, and a broadcast read gets no response.
 
-A request that is complete but malformed, such as a wrong byte count, returns exception 03. On TCP, a frame whose protocol id is not 0 is ignored, and a length field outside 2-254 closes the connection. On RTU, a frame with a bad CRC is counted and dropped, and the next request is served. A serial port that fails while serving ends the process with an error.
+A request that is complete but malformed, such as a wrong byte count, returns exception 03. On TCP, a frame whose protocol id is not 0 is ignored, and a length field outside 2-254 closes the connection. On UDP, a datagram that is not exactly one frame is ignored. On RTU, a frame with a bad CRC is counted and dropped, and the next request is served. A serial port that fails while serving ends the process with an error.
 
 The listener is chosen as follows:
 
 - `--device` opens Modbus RTU on that serial port.
+- `--udp` serves Modbus UDP, with the same default address and port. It cannot be combined with `--device`, `--rtu-over-tcp`, or `--idle-timeout`.
 - `--rtu-over-tcp` serves RTU frames on TCP. `--ip` defaults to `0.0.0.0` and `--port` defaults to 502.
 - `--ip`, or neither `--ip` nor `--device`, serves Modbus TCP. The default address is `0.0.0.0` port 502.
 - `--device` together with `--ip` or `--rtu-over-tcp` is an error.
@@ -385,7 +387,7 @@ coil,0,1
 
 An address outside the `--num-*` window returns exception 02. The CSV sets values inside that window. It does not remove addresses from it.
 
-`--verbose` prints one line per request: `station=1 fc=0x03 addr=0 qty=4 result=ok from 127.0.0.1:54321`. `--delay-ms` waits after a normal request is stored and before the response is sent. `--exception-function` with `--exception-code` 2, 3, or 4 answers that function with the exception and does not change memory. Other functions are applied as usual. `--silence-writes` accepts a write, stores nothing, and sends no response.
+`--verbose` prints one line per request: `station=1 fc=0x03 addr=0 qty=4 result=ok from 127.0.0.1:54321`. `--delay-ms` waits after a normal request is stored and before the response is sent. On UDP it does not hold up other requests. `--exception-function` with `--exception-code` 2, 3, or 4 answers that function with the exception and does not change memory. Other functions are applied as usual. `--silence-writes` accepts a write, stores nothing, and sends no response.
 
 The listen address, station list, snapshot path, delay, forced exception, and silence setting stay as they were at startup.
 
@@ -393,7 +395,7 @@ The listen address, station list, snapshot path, delay, forced exception, and si
 
 Application behavior follows MODBUS Application Protocol Specification V1.1b3. Serial-line framing and the TCP MBAP header are specified in the companion implementation guides.
 
-The client and the memory server implement every public function code in V1.1b3 except 43/13, on TCP, RTU, and RTU over TCP. The serial line meets the Basic class of the serial guide. Quantity limits match the specification: coils and discrete inputs 1-2000, register reads 1-125, FC 15 at most 1968 coils, FC 16 at most 123 registers, and FC 23 writes at most 121 registers.
+The client and the memory server implement every public function code in V1.1b3 except 43/13, on TCP, UDP, RTU, and RTU over TCP. The serial line meets the Basic class of the serial guide. Quantity limits match the specification: coils and discrete inputs 1-2000, register reads 1-125, FC 15 at most 1968 coils, FC 16 at most 123 registers, and FC 23 writes at most 121 registers.
 
 | Code | Command | Notes |
 | --- | --- | --- |
@@ -423,7 +425,6 @@ Functions 07, 08, 11, 12, and 17 are marked serial-line only in the specificatio
 The client uses tokio-modbus 0.17.0 and checks each reply itself. The server has its own framing, request parsing, and response encoding. These items are not in this release. All but the last are tracked as [issues](https://github.com/alfred-hong/mb-rs/issues).
 
 - Modbus ASCII
-- Modbus UDP on the server
 - RS-485 RTS around each RTU response
 - A configurable RTU inter-frame gap
 - FC 43/13 CANopen general reference. V1.1b3 assigns MEI type 13 to CiA and does not publish the payload. The server returns exception 01.

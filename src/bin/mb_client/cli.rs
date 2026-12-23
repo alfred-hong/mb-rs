@@ -240,7 +240,7 @@ pub enum AddressNotation {
     name = "mb_client",
     author,
     version,
-    about = "Modbus TCP and RTU client",
+    about = "Modbus TCP, UDP, and RTU client",
     after_help = "EXAMPLES:\n    mb_client read holding --ip 127.0.0.1 --port 502 --unit 1\n    mb_client read holding --ip 127.0.0.1 --unit 40001 --addr 1\n    mb_client read coil --ip 192.168.1.100 --unit 0x10 --qty 8\n    mb_client write holding --ip 127.0.0.1 --unit 100 --value 0x2A\n    mb_client write coil --ip 127.0.0.1 --unit 0 --value 1,0,1,1"
 )]
 pub struct Cli {

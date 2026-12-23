@@ -1,7 +1,7 @@
-//! Listeners and receive loops for Modbus TCP, RTU over TCP, and serial RTU.
+//! Listeners and receive loops for Modbus TCP, UDP, RTU over TCP, and serial RTU.
 
 use crate::rtu::{Expect, Found, Framer, crc16, frame_gap};
-use crate::runtime::{ModbusData, ModbusService, ServerRuntime};
+use crate::runtime::{ModbusData, ModbusService, ServerRuntime, log_line};
 use crate::serial::SerialSettings;
 use std::future::Future;
 use std::io;
@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream, UdpSocket};
 use tokio::sync::RwLock;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
@@ -101,6 +101,18 @@ pub fn pop_mbap_frame(buffer: &mut Vec<u8>) -> io::Result<Option<MbapFrame>> {
     }))
 }
 
+/// Frame a reply PDU with the transaction and unit of its request.
+fn mbap_reply(request: &MbapFrame, reply: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(1 + reply.len()).unwrap_or(u16::MAX);
+    let mut adu = Vec::with_capacity(MBAP_PREFIX + 1 + reply.len());
+    adu.extend(request.transaction);
+    adu.extend([0, 0]);
+    adu.extend(length.to_be_bytes());
+    adu.push(request.unit);
+    adu.extend(reply);
+    adu
+}
+
 /// Answer Modbus TCP requests in the order they arrive, until the peer closes or stays idle.
 pub async fn serve_mbap<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
@@ -117,14 +129,7 @@ pub async fn serve_mbap<S: AsyncRead + AsyncWrite + Unpin>(
             let Some(reply) = service.respond(frame.unit, &frame.pdu).await else {
                 continue;
             };
-            let length = u16::try_from(1 + reply.len()).unwrap_or(u16::MAX);
-            let mut adu = Vec::with_capacity(MBAP_PREFIX + 1 + reply.len());
-            adu.extend(frame.transaction);
-            adu.extend([0, 0]);
-            adu.extend(length.to_be_bytes());
-            adu.push(frame.unit);
-            adu.extend(reply);
-            stream.write_all(&adu).await?;
+            stream.write_all(&mbap_reply(&frame, &reply)).await?;
             stream.flush().await?;
         }
         match read_within(stream, &mut chunk, idle).await? {
@@ -240,6 +245,74 @@ pub async fn run_tcp_server(
         },
     )
     .await
+}
+
+/// Answer one datagram after another until Ctrl+C. Requests are applied in the order they
+/// arrive, and the response delay of one client does not hold up the others.
+pub async fn run_udp_server(
+    ip_addr: IpAddr,
+    port: u16,
+    runtime: ServerRuntime,
+    data: Arc<RwLock<ModbusData>>,
+) -> anyhow::Result<()> {
+    let socket = Arc::new(UdpSocket::bind((ip_addr, port)).await?);
+    let service = ModbusService::new(data, &runtime).direct();
+    println!("Modbus UDP server listening on {}", socket.local_addr()?);
+    println!("Press Ctrl+C to stop the server");
+    let mut delayed = JoinSet::new();
+    let ctrl_c = tokio::signal::ctrl_c();
+    tokio::pin!(ctrl_c);
+    // One byte more than the largest frame, so a longer datagram does not look complete.
+    let mut buffer = [0u8; MBAP_PREFIX + 1 + crate::pdu::MAX_PDU + 1];
+    loop {
+        let received = tokio::select! {
+            signal = &mut ctrl_c => {
+                signal?;
+                break;
+            }
+            Some(_) = delayed.join_next() => continue,
+            received = socket.recv_from(&mut buffer) => received,
+        };
+        let (size, peer) = match received {
+            Ok(received) => received,
+            Err(err) => {
+                eprintln!("Server error: {err}");
+                sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let mut datagram = buffer[..size].to_vec();
+        let frame = match pop_mbap_frame(&mut datagram) {
+            Ok(Some(frame)) if datagram.is_empty() && frame.protocol == 0 => frame,
+            _ => {
+                log_line(
+                    runtime.verbose,
+                    Some(&peer.to_string()),
+                    "dropped a malformed datagram",
+                );
+                continue;
+            }
+        };
+        let service = service.clone().with_peer(peer.to_string());
+        let Some(reply) = service.prepare(frame.unit, &frame.pdu).await else {
+            continue;
+        };
+        let adu = mbap_reply(&frame, &reply);
+        let socket = socket.clone();
+        let send = async move {
+            service.wait_delay().await;
+            if let Err(err) = socket.send_to(&adu, peer).await {
+                eprintln!("Could not answer {peer}: {err}");
+            }
+        };
+        if runtime.delay.is_zero() {
+            send.await;
+        } else {
+            delayed.spawn(send);
+        }
+    }
+    println!("\nUDP server stopped");
+    Ok(())
 }
 
 pub async fn run_rtu_over_tcp_server(
