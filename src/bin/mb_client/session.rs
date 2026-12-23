@@ -1,3 +1,4 @@
+use crate::ascii_link::AsciiLink;
 use crate::cli::{Common, ReadTiming};
 use crate::link::{CheckedClient, ReplyFilter, SerialLine};
 use crate::rtu::frame_gap;
@@ -286,7 +287,8 @@ pub async fn open_connection(common: &Common) -> anyhow::Result<client::Context>
             let settings = common.serial_settings();
             if common.verbose {
                 println!(
-                    "Connecting to Modbus RTU device at {} (Baud: {}, Parity: {:?}, Stop Bits: {:?}, Data Bits: {:?}, Modbus address: {})...",
+                    "Connecting to Modbus {} device at {} (Baud: {}, Parity: {:?}, Stop Bits: {:?}, Data Bits: {:?}, Modbus address: {})...",
+                    serial_protocol(common),
                     device.display(),
                     settings.baud,
                     settings.parity,
@@ -365,6 +367,10 @@ async fn connect_ip(
     }
 }
 
+fn serial_protocol(common: &Common) -> &'static str {
+    if common.ascii { "ASCII" } else { "RTU" }
+}
+
 fn ip_protocol(common: &Common) -> &'static str {
     if common.udp { "UDP" } else { "TCP" }
 }
@@ -388,17 +394,26 @@ async fn connect_rtu(
                 println!("Warning: Could not disable exclusive access: {err}");
             }
             let serial = crate::trace::Trace::new(serial, common.verbose);
-            let line = SerialLine {
+            let mut line = SerialLine {
                 gap: frame_gap(settings.baud, settings.bits_per_character()),
                 baud: settings.baud,
                 bits_per_character: settings.bits_per_character(),
+                longest_frame: 256,
             };
-            let filtered = ReplyFilter::rtu(serial, line.gap);
-            let ctx = client::rtu::attach_slave(filtered, Slave(common.station()));
+            let slave = Slave(common.station());
+            let ctx = if common.ascii {
+                line.gap = Duration::ZERO;
+                line.longest_frame = crate::ascii::MAX_CHARACTERS;
+                let link = AsciiLink::new(serial, common.ascii_delimiter);
+                client::tcp::attach_slave(ReplyFilter::tcp(link), slave)
+            } else {
+                client::rtu::attach_slave(ReplyFilter::rtu(serial, line.gap), slave)
+            };
             let ctx = CheckedClient::context(ctx, common.station(), Some(line));
             if common.verbose {
                 println!(
-                    "Successfully connected to Modbus RTU device at {}",
+                    "Successfully connected to Modbus {} device at {}",
+                    serial_protocol(common),
                     device.display()
                 );
             }

@@ -30,6 +30,8 @@ pub struct SerialLine {
     pub gap: Duration,
     pub baud: u32,
     pub bits_per_character: u32,
+    /// Characters in the longest frame.
+    pub longest_frame: usize,
 }
 
 impl SerialLine {
@@ -258,7 +260,7 @@ impl CheckedClient {
                 "station 0 is broadcast and accepts writes only",
             )
         })?;
-        let wait = line.transmit_time(256) + TURNAROUND;
+        let wait = line.transmit_time(line.longest_frame) + TURNAROUND;
         match timeout(wait, self.inner.call(request)).await {
             Ok(Err(err)) => Err(err),
             Ok(Ok(_)) | Err(_) => Ok(Ok(echo)),

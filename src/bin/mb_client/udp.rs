@@ -50,7 +50,7 @@ impl UdpFrames {
 }
 
 /// Size of the frame that starts `bytes`, from its MBAP length field.
-fn frame_size(bytes: &[u8]) -> Option<usize> {
+pub fn frame_size(bytes: &[u8]) -> Option<usize> {
     let header = bytes.get(..6)?;
     Some(6 + usize::from(u16::from_be_bytes([header[4], header[5]])))
 }

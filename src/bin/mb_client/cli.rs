@@ -72,6 +72,11 @@ fn parse_retries(text: &str) -> Result<u32, String> {
         .map_err(|_| format!("retries '{text}' must be a decimal number of extra attempts"))
 }
 
+fn parse_byte(text: &str) -> Result<u8, String> {
+    let word = crate::address::parse_word(text)?;
+    u8::try_from(word).map_err(|_| format!("'{text}' must be one byte, 0-255 or 0x00-0xFF"))
+}
+
 fn parse_function_code(text: &str) -> Result<u8, String> {
     let value = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         u8::from_str_radix(hex, 16)
@@ -122,27 +127,42 @@ pub struct Common {
     #[arg(long, requires = "ip", conflicts_with = "device", display_order = 2)]
     pub udp: bool,
 
-    /// Serial device path (RTU only)
+    /// Serial device path
     #[arg(long, conflicts_with = "ip", display_order = 3)]
     pub device: Option<PathBuf>,
 
-    /// Baud rate for serial communication (RTU only)
+    /// Baud rate of the serial line
     #[arg(long, default_value_t = 19200, display_order = 4)]
     pub baud: u32,
 
-    /// Parity for serial communication (RTU only)
+    /// Parity of the serial line
     #[arg(long, value_enum, default_value = "even", display_order = 5)]
     pub parity: Parity,
 
-    /// Stop bits for serial communication (RTU only). The default is 1 with parity and 2 without
+    /// Stop bits of the serial line. The default is 1 with parity and 2 without
     #[arg(long, value_enum, display_order = 6)]
     pub stop_bits: Option<StopBits>,
 
-    /// Data bits for serial communication (RTU only)
-    #[arg(long, value_enum, default_value = "8", display_order = 7)]
-    pub data_bits: DataBits,
+    /// Data bits for a serial line. The default is 8 for RTU and 7 for ASCII
+    #[arg(long, value_enum, display_order = 7)]
+    pub data_bits: Option<DataBits>,
 
-    /// Handshake for serial communication (RTU only). `software` can lose RTU bytes 0x11 and 0x13
+    /// Use Modbus ASCII instead of RTU on the serial line
+    #[arg(long, requires = "device", display_order = 3)]
+    pub ascii: bool,
+
+    /// Character that ends an ASCII frame after CR, decimal or 0x hex. Set it when `diagnostics --sub ascii-delimiter` changed the server
+    #[arg(
+        long = "ascii-delimiter",
+        value_name = "BYTE",
+        default_value_t = crate::ascii::LINE_FEED,
+        value_parser = parse_byte,
+        requires = "ascii",
+        display_order = 7
+    )]
+    pub ascii_delimiter: u8,
+
+    /// Handshake for the serial line. `software` can lose RTU bytes 0x11 and 0x13
     #[arg(
         long,
         value_enum,
@@ -213,7 +233,7 @@ impl Common {
             self.baud,
             self.parity,
             self.stop_bits,
-            self.data_bits,
+            self.data_bits.unwrap_or(DataBits::default_for(self.ascii)),
             self.flow_control,
         )
     }
@@ -240,7 +260,7 @@ pub enum AddressNotation {
     name = "mb_client",
     author,
     version,
-    about = "Modbus TCP, UDP, and RTU client",
+    about = "Modbus TCP, UDP, RTU, and ASCII client",
     after_help = "EXAMPLES:\n    mb_client read holding --ip 127.0.0.1 --port 502 --unit 1\n    mb_client read holding --ip 127.0.0.1 --unit 40001 --addr 1\n    mb_client read coil --ip 192.168.1.100 --unit 0x10 --qty 8\n    mb_client write holding --ip 127.0.0.1 --unit 100 --value 0x2A\n    mb_client write coil --ip 127.0.0.1 --unit 0 --value 1,0,1,1"
 )]
 pub struct Cli {

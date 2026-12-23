@@ -90,7 +90,7 @@ impl Default for Diagnostics {
     fn default() -> Self {
         Self {
             register: 0,
-            delimiter: 0x0A,
+            delimiter: crate::ascii::LINE_FEED,
             listen_only: false,
             event_count: 0,
             message_count: 0,
@@ -214,6 +214,11 @@ impl ModbusService {
         let reply = self.prepare(station, pdu).await?;
         self.wait_delay().await;
         Some(reply)
+    }
+
+    /// Second end character of an ASCII frame. FC 08 sub-function 03 changes it.
+    pub async fn delimiter(&self) -> u8 {
+        self.data.read().await.diagnostics.delimiter
     }
 
     /// The time between applying a request and sending its response.

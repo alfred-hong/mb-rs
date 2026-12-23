@@ -49,6 +49,13 @@ pub enum DataBits {
     Eight,
 }
 
+impl DataBits {
+    /// RTU sends whole bytes. ASCII sends 7-bit characters.
+    pub fn default_for(ascii: bool) -> Self {
+        if ascii { Self::Seven } else { Self::Eight }
+    }
+}
+
 impl From<DataBits> for tokio_serial::DataBits {
     fn from(data_bits: DataBits) -> Self {
         match data_bits {

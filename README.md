@@ -1,6 +1,6 @@
 # mb-rs
 
-Modbus TCP, UDP, and RTU client and memory server. One package installs both commands, `mb_client` and `mb_server`. Built on [tokio-modbus](https://github.com/slowtec/tokio-modbus).
+Modbus TCP, UDP, RTU, and ASCII client and memory server. One package installs both commands, `mb_client` and `mb_server`. Built on [tokio-modbus](https://github.com/slowtec/tokio-modbus).
 
 https://github.com/alfred-hong/mb-rs
 
@@ -77,7 +77,9 @@ Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, `
 | `--baud <rate>` | Baud rate, default 19200 |
 | `--parity <none\|even\|odd>` | Parity, default `even` |
 | `--stop-bits <1\|2>` | Stop bits. Default 1 with parity, 2 with `--parity none` |
-| `--data-bits <5\|6\|7\|8>` | Data bits, default 8. Modbus RTU needs 8 |
+| `--data-bits <5\|6\|7\|8>` | Data bits. Default 8 for RTU and 7 for ASCII. RTU needs 8 |
+| `--ascii` | Use Modbus ASCII instead of RTU. Needs `--device` |
+| `--ascii-delimiter <BYTE>` | Character that ends an ASCII frame after CR, default 10 (line feed). Needs `--ascii` |
 | `--flow-control <none\|hardware\|software>` | Serial handshake, default `none`. `hardware` uses the RTS and CTS lines. `software` uses the bytes 0x11 and 0x13 |
 | `--addr <id>` | Station. Default 255 on TCP. Required with `--device`. Same as `--modbus_address` |
 | `--response-timeout <SECONDS>` | Wait for the connection and for each response. Default 5. Separate from `--timeout` |
@@ -86,6 +88,19 @@ Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, `
 | `--notation <pdu\|hex\|modicon>` | Address column. `pdu` is the default. `hex` prints the same address as `0x0064`. `modicon` prints `00001`, `10001`, `30001`, and `40001`. Offsets above 9999 use six digits, so PDU 9999 is `410000` |
 
 `--flow-control software` is not suitable for Modbus RTU in general. RTU data is binary, and the serial driver removes the bytes 0x11 and 0x13 from it, which breaks any frame that contains them, such as function 17. `--flow-control hardware` has not been tested with a real device.
+
+### Modbus ASCII
+
+`--ascii` selects the ASCII transmission mode in both commands. Each byte is sent as two hexadecimal characters between `:` and CR LF, with an LRC instead of a CRC. The serial defaults are the same as for RTU except for 7 data bits, and every serial flag still overrides its default. All functions, station rules, and broadcast behave as on RTU.
+
+A pause of up to one second inside a frame is accepted. A frame with a bad LRC, a character that is not hexadecimal, or a longer pause is dropped, and the next `:` starts a new frame.
+
+`diagnostics --sub ascii-delimiter --data 0x2100` makes `!` replace the line feed at the server. Its reply still ends with the old delimiter. Every later command then needs `--ascii-delimiter 0x21`. A restart of the `mb_server` process brings back the line feed.
+
+```bash
+mb_server --device /dev/ttyUSB0 --ascii
+mb_client read holding --device /dev/ttyUSB1 --ascii --addr 1 --unit 0 --qty 4
+```
 
 ### Retries
 
@@ -99,7 +114,7 @@ UDP has no connection. A lost request, a lost reply, and a missing device all lo
 
 ### Reply checks
 
-A TCP reply with another transaction id, protocol id, or station is ignored, and so is an RTU reply from another station or with a bad CRC. The client keeps waiting until `--response-timeout`. For station 0 or 255 on TCP, the station in the reply is not compared.
+A TCP reply with another transaction id, protocol id, or station is ignored, and so is a serial reply from another station or with a bad CRC or LRC. The client keeps waiting until `--response-timeout`. For station 0 or 255 on TCP, the station in the reply is not compared.
 
 A reply whose quantity, address, or echoed value differs from the request is an error, for example `the reply does not match the request: registers 1, expected 2`. It counts as a failed attempt, so `--retries` applies. `raw` applies the same check to the functions in the table below.
 
@@ -252,7 +267,7 @@ mb_client read-write --ip 127.0.0.1 --addr 1 --read-unit 0 --read-qty 2 --unit 0
 
 FC 08 is a serial-line function. The memory server also answers it on TCP.
 
-`--sub` accepts a name or a number. `echo` is another name for `return-query`. For `ascii-delimiter`, the character is the high byte of `--data`, so `0x0A00` sets the delimiter to line feed. `listen-only` produces no response, so the client reports a timeout.
+`--sub` accepts a name or a number. `echo` is another name for `return-query`. For `ascii-delimiter`, the character is the high byte of `--data`, so `0x0A00` sets the delimiter to line feed. It matters only with `--ascii`. `listen-only` produces no response, so the client reports a timeout.
 
 `return-query` accepts any data. `restart` accepts `0x0000`, which clears the counters, or `0xFF00`, which also clears the event log. `ascii-delimiter` needs a low byte of 0. Every other sub-function needs data `0x0000`. The memory server returns exception 03 for other data. `clear-counters` keeps the event log.
 
@@ -334,7 +349,7 @@ The manual's own example expects exception 02 for a read of 1000 registers. The 
 
 ## Server
 
-`mb_server` is a memory server for Modbus TCP, UDP, RTU, and RTU over TCP. With no arguments it listens on `0.0.0.0:502` and answers station 1.
+`mb_server` is a memory server for Modbus TCP, UDP, RTU, ASCII, and RTU over TCP. With no arguments it listens on `0.0.0.0:502` and answers station 1.
 
 ```bash
 mb_server
@@ -354,15 +369,15 @@ The server uses the same TCP and RTU flags as the client, with the same serial d
 
 Repeat `--modbus_address` or `--addr` to serve more than one station. Those stations share one memory image, and the list stays fixed for the process. Station 0 is the broadcast address and cannot be selected. Any id that was not listed gets no response.
 
-On Modbus TCP and UDP, stations 0 and 255 mean the server itself and are always answered. On serial RTU and RTU over TCP, station 0 is broadcast. A broadcast write updates the shared image and sends no response, and a broadcast read gets no response.
+On Modbus TCP and UDP, stations 0 and 255 mean the server itself and are always answered. On a serial line and RTU over TCP, station 0 is broadcast. A broadcast write updates the shared image and sends no response, and a broadcast read gets no response.
 
-A request that is complete but malformed, such as a wrong byte count, returns exception 03. On TCP, a frame whose protocol id is not 0 is ignored, and a length field outside 2-254 closes the connection. On UDP, a datagram that is not exactly one frame is ignored. On RTU, a frame with a bad CRC is counted and dropped, and the next request is served. A serial port that fails while serving ends the process with an error.
+A request that is complete but malformed, such as a wrong byte count, returns exception 03. On TCP, a frame whose protocol id is not 0 is ignored, and a length field outside 2-254 closes the connection. On UDP, a datagram that is not exactly one frame is ignored. On a serial line, a frame with a bad CRC or LRC is counted and dropped, and the next request is served. A serial port that fails while serving ends the process with an error.
 
-On a serial line, `--frame-gap-us <MICROSECONDS>` sets the silence that ends an RTU frame, 100-1000000. The default is 3.5 characters, for example 2005 at 19200 baud with 11-bit characters, or 1750 above 19200 baud. A frame that arrives in pieces is still accepted when the pauses inside it are shorter than twice that value, or shorter than 50 ms when that is longer. Raise the value when a USB adapter delivers frames with longer pauses. Every reply starts at least this long after the request, and the operating system adds up to a few milliseconds.
+On a serial line, `--frame-gap-us <MICROSECONDS>` sets the silence that ends an RTU frame, 100-1000000. It cannot be combined with `--ascii`. The default is 3.5 characters, for example 2005 at 19200 baud with 11-bit characters, or 1750 above 19200 baud. A frame that arrives in pieces is still accepted when the pauses inside it are shorter than twice that value, or shorter than 50 ms when that is longer. Raise the value when a USB adapter delivers frames with longer pauses. Every reply starts at least this long after the request, and the operating system adds up to a few milliseconds.
 
 The listener is chosen as follows:
 
-- `--device` opens Modbus RTU on that serial port.
+- `--device` opens Modbus RTU on that serial port, or Modbus ASCII with `--ascii`.
 - `--udp` serves Modbus UDP, with the same default address and port. It cannot be combined with `--device`, `--rtu-over-tcp`, or `--idle-timeout`.
 - `--rtu-over-tcp` serves RTU frames on TCP. `--ip` defaults to `0.0.0.0` and `--port` defaults to 502.
 - `--ip`, or neither `--ip` nor `--device`, serves Modbus TCP. The default address is `0.0.0.0` port 502.
@@ -398,7 +413,7 @@ The listen address, station list, snapshot path, delay, forced exception, and si
 
 Application behavior follows MODBUS Application Protocol Specification V1.1b3. Serial-line framing and the TCP MBAP header are specified in the companion implementation guides.
 
-The client and the memory server implement every public function code in V1.1b3 except 43/13, on TCP, UDP, RTU, and RTU over TCP. The serial line meets the Basic class of the serial guide. Quantity limits match the specification: coils and discrete inputs 1-2000, register reads 1-125, FC 15 at most 1968 coils, FC 16 at most 123 registers, and FC 23 writes at most 121 registers.
+The client and the memory server implement every public function code in V1.1b3 except 43/13, on TCP, UDP, RTU, ASCII, and RTU over TCP. The serial line meets the addressing, broadcast, baud rate, parity, and mode requirements of the serial guide's Regular class. The electrical interface depends on the serial adapter. Quantity limits match the specification: coils and discrete inputs 1-2000, register reads 1-125, FC 15 at most 1968 coils, FC 16 at most 123 registers, and FC 23 writes at most 121 registers.
 
 | Code | Command | Notes |
 | --- | --- | --- |
@@ -427,7 +442,6 @@ Functions 07, 08, 11, 12, and 17 are marked serial-line only in the specificatio
 
 The client uses tokio-modbus 0.17.0 and checks each reply itself. The server has its own framing, request parsing, and response encoding. These items are not in this release. All but the last are tracked as [issues](https://github.com/alfred-hong/mb-rs/issues).
 
-- Modbus ASCII
 - RS-485 RTS around each RTU response
 - FC 43/13 CANopen general reference. V1.1b3 assigns MEI type 13 to CiA and does not publish the payload. The server returns exception 01.
 

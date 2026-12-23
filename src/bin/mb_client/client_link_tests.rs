@@ -2,10 +2,12 @@
 
 use std::time::Duration;
 
+use crate::ascii::{LINE_FEED, encode};
+use crate::ascii_link::AsciiLink;
 use crate::cli::{Cli, Command, Common, ReadArea};
 use crate::link::{CheckedClient, ReplyFilter, SerialLine};
 use crate::rtu::crc16;
-use crate::serial::StopBits;
+use crate::serial::{DataBits, Parity, StopBits};
 use crate::session::{Access, check_station, transport_retries};
 use clap::Parser;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -41,6 +43,7 @@ fn rtu_client(station: u8) -> (Context, DuplexStream) {
         gap: Duration::from_millis(4),
         baud: 115_200,
         bits_per_character: 11,
+        longest_frame: 256,
     };
     let inner = rtu::attach_slave(ReplyFilter::rtu(near, line.gap), Slave(station));
     (CheckedClient::context(inner, station, Some(line)), device)
@@ -187,6 +190,48 @@ async fn a_serial_broadcast_write_ends_after_the_turnaround_delay() {
     assert!(read.to_string().contains("writes only"), "{read}");
 }
 
+fn ascii_client(station: u8) -> (Context, DuplexStream) {
+    let (near, device) = tokio::io::duplex(4096);
+    let line = SerialLine {
+        gap: Duration::ZERO,
+        baud: 115_200,
+        bits_per_character: 10,
+        longest_frame: 513,
+    };
+    let link = AsciiLink::new(near, LINE_FEED);
+    let inner = tcp::attach_slave(ReplyFilter::tcp(link), Slave(station));
+    (CheckedClient::context(inner, station, Some(line)), device)
+}
+
+#[tokio::test]
+async fn ascii_skips_damage_and_other_stations_and_joins_a_split_reply() {
+    let (mut client, stream) = ascii_client(1);
+    let seen = device(
+        stream,
+        vec![
+            b":01030204D225\r\n".to_vec(),
+            encode(2, &hex("03 02 1111"), LINE_FEED),
+            b":0103020".to_vec(),
+            b"4D224\r".to_vec(),
+            b"\n".to_vec(),
+        ],
+    );
+    let values = timeout(WAIT, client.read_holding_registers(0, 1)).await;
+    assert_eq!(values.unwrap().unwrap().unwrap(), [1234]);
+    assert_eq!(seen.await.unwrap()[..17], *b":010300000001FB\r\n");
+}
+
+#[tokio::test]
+async fn an_ascii_broadcast_ends_without_a_reply() {
+    let (mut client, stream) = ascii_client(0);
+    let seen = device(stream, vec![]);
+    client.write_single_register(0, 7).await.unwrap().unwrap();
+    assert_eq!(
+        seen.await.unwrap(),
+        encode(0, &hex("06 0000 0007"), LINE_FEED)
+    );
+}
+
 fn common(args: &[&str]) -> Common {
     let head = ["mb_client", "read", "holding", "--unit", "0"];
     let cli = Cli::try_parse_from(head.iter().chain(args)).unwrap();
@@ -224,6 +269,19 @@ fn defaults_follow_the_implementation_guides() {
     let serial = tcp.serial_settings();
     assert_eq!((serial.baud, serial.bits_per_character()), (19_200, 11));
     assert_eq!(serial.stop_bits, StopBits::One);
+    let ascii =
+        |args: &[&str]| common(&[&["--device", "x", "--ascii"], args].concat()).serial_settings();
+    assert_eq!(ascii(&[]).data_bits, DataBits::Seven);
+    assert_eq!(
+        (ascii(&[]).parity, ascii(&[]).stop_bits),
+        (Parity::Even, StopBits::One)
+    );
+    let explicit = ascii(&["--data-bits", "8", "--parity", "odd", "--stop-bits", "2"]);
+    assert_eq!(
+        (explicit.data_bits, explicit.parity),
+        (DataBits::Eight, Parity::Odd)
+    );
+    assert_eq!(explicit.stop_bits, StopBits::Two);
     let no_parity = common(&["--parity", "none"]).serial_settings();
     assert_eq!(no_parity.stop_bits, StopBits::Two);
 }

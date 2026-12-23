@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod address;
+mod ascii;
 mod cli;
 mod handle;
 mod pdu;
@@ -17,8 +18,11 @@ use clap::{CommandFactory, Parser};
 use cli::{Cli, Command, forced_fault, served_stations};
 use rtu::frame_gap;
 use runtime::{ModbusData, ServerListen, ServerRuntime, server_listen};
-use serial::SerialSettings;
-use serve::{open_serial, run_rtu_over_tcp_server, run_rtu_server, run_tcp_server, run_udp_server};
+use serial::{DataBits, SerialSettings};
+use serve::{
+    SerialMode, open_serial, run_rtu_over_tcp_server, run_serial_server, run_tcp_server,
+    run_udp_server,
+};
 use snapshot::{load_file, save_file};
 
 #[tokio::main]
@@ -71,21 +75,27 @@ async fn main() -> anyhow::Result<()> {
             run_rtu_over_tcp_server(ip_addr, cli.port, runtime, served).await
         }
         ServerListen::Rtu(device_path) => {
-            println!("Starting Modbus RTU server on {}", device_path.display());
+            let mode = if cli.ascii { "ASCII" } else { "RTU" };
+            println!("Starting Modbus {mode} server on {}", device_path.display());
             let settings = SerialSettings::new(
                 cli.baud,
                 cli.parity,
                 cli.stop_bits,
-                cli.data_bits,
+                cli.data_bits.unwrap_or(DataBits::default_for(cli.ascii)),
                 cli.flow_control,
             );
             let serial = open_serial(&device_path, settings, cli.timeout).await?;
-            let gap = cli.frame_gap_us.map_or_else(
-                || frame_gap(settings.baud, settings.bits_per_character()),
-                |micros| Duration::from_micros(micros.into()),
-            );
-            println!("  Frame Gap: {} us", gap.as_micros());
-            run_rtu_server(serial, &device_path, gap, runtime, served).await
+            let mode = if cli.ascii {
+                SerialMode::Ascii
+            } else {
+                let gap = cli.frame_gap_us.map_or_else(
+                    || frame_gap(settings.baud, settings.bits_per_character()),
+                    |micros| Duration::from_micros(micros.into()),
+                );
+                println!("  Frame Gap: {} us", gap.as_micros());
+                SerialMode::Rtu(gap)
+            };
+            run_serial_server(serial, &device_path, mode, runtime, served).await
         }
     };
     // A serial port that fails after it was opened may already have taken writes.

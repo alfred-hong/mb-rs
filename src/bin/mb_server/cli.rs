@@ -8,7 +8,7 @@ use std::{net::IpAddr, path::PathBuf};
     name = "mb_server",
     author,
     version,
-    about = "Modbus TCP, UDP, and RTU memory server",
+    about = "Modbus TCP, UDP, RTU, and ASCII memory server",
     after_help = "EXAMPLES:\n    mb_server\n    mb_server --port 5020 --modbus_address 1 --modbus_address 2\n    mb_server --rtu-over-tcp --port 5020\n    mb_server --device /dev/ttyUSB0 --addr 1"
 )]
 pub struct Cli {
@@ -20,27 +20,36 @@ pub struct Cli {
     #[arg(long, default_value_t = 502, display_order = 2)]
     pub port: u16,
 
-    /// Serial device path (RTU only)
+    /// Serial device path
     #[arg(long, conflicts_with = "ip", display_order = 3)]
     pub device: Option<PathBuf>,
 
-    /// Baud rate for serial communication (RTU only)
+    /// Baud rate of the serial line
     #[arg(long, default_value_t = 19200, display_order = 4)]
     pub baud: u32,
 
-    /// Parity for serial communication (RTU only)
+    /// Parity of the serial line
     #[arg(long, value_enum, default_value = "even", display_order = 5)]
     pub parity: Parity,
 
-    /// Stop bits for serial communication (RTU only). The default is 1 with parity and 2 without
+    /// Stop bits of the serial line. The default is 1 with parity and 2 without
     #[arg(long, value_enum, display_order = 6)]
     pub stop_bits: Option<StopBits>,
 
-    /// Data bits for serial communication (RTU only)
-    #[arg(long, value_enum, default_value = "8", display_order = 7)]
-    pub data_bits: DataBits,
+    /// Data bits for a serial line. The default is 8 for RTU and 7 for ASCII
+    #[arg(long, value_enum, display_order = 7)]
+    pub data_bits: Option<DataBits>,
 
-    /// Handshake for serial communication (RTU only). `software` can lose RTU bytes 0x11 and 0x13
+    /// Use Modbus ASCII instead of RTU on the serial line
+    #[arg(
+        long,
+        requires = "device",
+        conflicts_with = "frame_gap_us",
+        display_order = 3
+    )]
+    pub ascii: bool,
+
+    /// Handshake for the serial line. `software` can lose RTU bytes 0x11 and 0x13
     #[arg(
         long,
         value_enum,

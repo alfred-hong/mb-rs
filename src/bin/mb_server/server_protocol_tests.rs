@@ -3,11 +3,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::ascii::{LINE_FEED, MAX_CHARACTERS, encode, lrc};
 use crate::pdu::{decode_request, encode_response};
 use crate::rtu::{Expect, Framer, crc16, frame_gap};
 use crate::runtime::{ModbusData, ModbusService, ServerRuntime};
 use crate::serial::{DataBits, FlowControl, Parity, SerialSettings, StopBits};
-use crate::serve::{RtuTiming, pop_mbap_frame, serve_mbap, serve_rtu};
+use crate::serve::{RtuTiming, pop_mbap_frame, serve_ascii, serve_mbap, serve_rtu};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::RwLock;
 use tokio_modbus::prelude::{ExceptionCode, Response};
@@ -459,7 +460,86 @@ async fn a_file_write_with_one_bad_group_stores_nothing() {
 fn both_commands_use_the_same_rtu_and_serial_code() {
     assert_eq!(include_str!("rtu.rs"), include_str!("../mb_client/rtu.rs"));
     assert_eq!(
+        include_str!("ascii.rs"),
+        include_str!("../mb_client/ascii.rs")
+    );
+    assert_eq!(
         include_str!("serial.rs"),
         include_str!("../mb_client/serial.rs")
     );
+}
+
+fn ascii_peer(data: &Shared) -> DuplexStream {
+    let (peer, mut stream) = tokio::io::duplex(4096);
+    let service = service(data);
+    tokio::spawn(async move { serve_ascii(&mut stream, &service).await });
+    peer
+}
+
+async fn ascii_reply(peer: &mut DuplexStream, request: &str) -> String {
+    peer.write_all(request.as_bytes()).await.unwrap();
+    String::from_utf8(replies(peer).await).unwrap()
+}
+
+const READ_ASCII: &str = ":010300000001FB\r\n";
+const REPLY_ASCII: &str = ":01030204D224\r\n";
+
+#[test]
+fn ascii_frames_match_the_manual() {
+    assert_eq!(lrc(&hex("02 01 00 00 00 08")), 0xF5);
+    let frame = encode(1, &hex("03 0000 0001"), LINE_FEED);
+    assert_eq!(frame, READ_ASCII.as_bytes());
+    assert_eq!(encode(1, &[0x41; 253], LINE_FEED).len(), MAX_CHARACTERS);
+}
+
+#[tokio::test]
+async fn ascii_answers_after_every_kind_of_damage() {
+    let data = image();
+    let mut peer = ascii_peer(&data);
+    for (damage, name) in [
+        (":010300000001FA\r\n", "wrong LRC"),
+        (":0103000G0001FB\r\n", "not hexadecimal"),
+        (":01030000", "cut short by the next frame"),
+        (":01030000000FB\r\n", "odd number of digits"),
+        (":010300000001FB\rX", "no delimiter"),
+        (":\r\n", "empty"),
+        (&format!(":{}\r\n", "00".repeat(256)), "too long"),
+    ] {
+        let errors = data.read().await.diagnostics.comm_error_count;
+        let reply = ascii_reply(&mut peer, &format!("{damage}{READ_ASCII}")).await;
+        assert_eq!(reply, REPLY_ASCII, "{name}");
+        let counted = data.read().await.diagnostics.comm_error_count - errors;
+        assert_eq!(counted, 1, "{name}");
+    }
+    let noise = ascii_reply(&mut peer, &format!("noise 01\r\n{READ_ASCII}")).await;
+    assert_eq!(noise, REPLY_ASCII);
+    let lower = ascii_reply(&mut peer, &READ_ASCII.to_lowercase()).await;
+    assert_eq!(lower, REPLY_ASCII);
+    let two = ascii_reply(&mut peer, &READ_ASCII.repeat(2)).await;
+    assert_eq!(two, REPLY_ASCII.repeat(2));
+    // Station 9 is not served.
+    assert_eq!(ascii_reply(&mut peer, ":090300000001F3\r\n").await, "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ascii_frame_may_pause_for_one_second() {
+    let data = image();
+    for (pause, answered) in [(990, true), (1010, false)] {
+        let mut peer = ascii_peer(&data);
+        peer.write_all(&READ_ASCII.as_bytes()[..9]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+        let reply = ascii_reply(&mut peer, &READ_ASCII[9..]).await;
+        assert_eq!(reply == REPLY_ASCII, answered, "{pause} ms: {reply}");
+    }
+}
+
+#[tokio::test]
+async fn the_ascii_delimiter_changes_after_the_reply() {
+    let mut peer = ascii_peer(&image());
+    let change = String::from_utf8(encode(1, &hex("08 0003 2100"), LINE_FEED)).unwrap();
+    assert_eq!(ascii_reply(&mut peer, &change).await, change);
+    assert_eq!(ascii_reply(&mut peer, READ_ASCII).await, "");
+    let bang = |text: &str| text.replace('\n', "!");
+    let reply = ascii_reply(&mut peer, &bang(READ_ASCII)).await;
+    assert_eq!(reply, bang(REPLY_ASCII));
 }

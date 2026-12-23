@@ -1,6 +1,6 @@
 # mb-rs
 
-Modbus TCP、UDP 与 RTU 客户端和内存服务器。一个包同时安装 `mb_client` 和 `mb_server`。基于 [tokio-modbus](https://github.com/slowtec/tokio-modbus)。
+Modbus TCP、UDP、RTU 与 ASCII 客户端和内存服务器。一个包同时安装 `mb_client` 和 `mb_server`。基于 [tokio-modbus](https://github.com/slowtec/tokio-modbus)。
 
 https://github.com/alfred-hong/mb-rs
 
@@ -77,7 +77,9 @@ mb_server completions bash
 | `--baud <rate>` | 波特率，默认 19200 |
 | `--parity <none\|even\|odd>` | 校验，默认 `even` |
 | `--stop-bits <1\|2>` | 停止位。有校验时默认 1，`--parity none` 时默认 2 |
-| `--data-bits <5\|6\|7\|8>` | 数据位，默认 8。Modbus RTU 需要 8 |
+| `--data-bits <5\|6\|7\|8>` | 数据位。RTU 默认 8，ASCII 默认 7。RTU 需要 8 |
+| `--ascii` | 使用 Modbus ASCII 而不是 RTU。需要 `--device` |
+| `--ascii-delimiter <BYTE>` | ASCII 帧中 CR 之后的结束字符，默认 10（换行）。需要 `--ascii` |
 | `--flow-control <none\|hardware\|software>` | 串口流控，默认 `none`。`hardware` 使用 RTS 和 CTS 线。`software` 使用字节 0x11 和 0x13 |
 | `--addr <id>` | 站号。TCP 默认 255。使用 `--device` 时必填。与 `--modbus_address` 相同 |
 | `--response-timeout <SECONDS>` | 等待连接和每次响应的秒数。默认 5。与 `--timeout` 不同 |
@@ -86,6 +88,19 @@ mb_server completions bash
 | `--notation <pdu\|hex\|modicon>` | 地址列。默认 `pdu`。`hex` 把同一地址显示为 `0x0064`。`modicon` 打印 `00001`、`10001`、`30001`、`40001`。偏移超过 9999 时使用六位数字，因此 PDU 9999 显示为 `410000` |
 
 `--flow-control software` 一般不适用于 Modbus RTU。RTU 数据是二进制的，串口驱动会从中去掉字节 0x11 和 0x13，任何包含它们的帧都会损坏，例如功能码 17。`--flow-control hardware` 尚未用真实设备测试。
+
+### Modbus ASCII
+
+`--ascii` 在两个命令中选择 ASCII 传输模式。每个字节以两个十六进制字符发送，位于 `:` 与 CR LF 之间，用 LRC 代替 CRC。除数据位为 7 以外，串口默认值与 RTU 相同，每个串口参数仍可覆盖自己的默认值。全部功能码、站号规则和广播行为与 RTU 相同。
+
+帧内允许最长一秒的停顿。LRC 错误、含有非十六进制字符或停顿更长的帧会被丢弃，下一个 `:` 开始新的一帧。
+
+`diagnostics --sub ascii-delimiter --data 0x2100` 让服务器用 `!` 代替换行。它的响应仍以旧的结束字符结尾，之后的每个命令都需要 `--ascii-delimiter 0x21`。重新启动 `mb_server` 进程会恢复为换行。
+
+```bash
+mb_server --device /dev/ttyUSB0 --ascii
+mb_client read holding --device /dev/ttyUSB1 --ascii --addr 1 --unit 0 --qty 4
+```
 
 ### 重试
 
@@ -99,7 +114,7 @@ UDP 没有连接。请求丢失、响应丢失和设备不存在的表现相同�
 
 ### 响应检查
 
-事务号、协议号或站号不同的 TCP 响应会被忽略，来自其他站号或 CRC 错误的 RTU 响应也会被忽略。客户端继续等待，直到 `--response-timeout`。在 TCP 上使用站号 0 或 255 时，不比较响应中的站号。
+事务号、协议号或站号不同的 TCP 响应会被忽略，来自其他站号或 CRC、LRC 错误的串口响应也会被忽略。客户端继续等待，直到 `--response-timeout`。在 TCP 上使用站号 0 或 255 时，不比较响应中的站号。
 
 响应的数量、地址或回显值与请求不同则报错，例如 `the reply does not match the request: registers 1, expected 2`。这算作一次失败的尝试，因此 `--retries` 适用。`raw` 对下方功能码表中的功能执行同样的检查。
 
@@ -252,7 +267,7 @@ mb_client read-write --ip 127.0.0.1 --addr 1 --read-unit 0 --read-qty 2 --unit 0
 
 FC 08 是串行链路功能。内存服务器在 TCP 上也会应答它。
 
-`--sub` 接受名称或数字。`echo` 是 `return-query` 的另一个名称。对 `ascii-delimiter`，字符是 `--data` 的高字节，因此 `0x0A00` 把分隔符设为换行。`listen-only` 不产生响应，客户端报告超时。
+`--sub` 接受名称或数字。`echo` 是 `return-query` 的另一个名称。对 `ascii-delimiter`，字符是 `--data` 的高字节，因此 `0x0A00` 把分隔符设为换行。它只在使用 `--ascii` 时起作用。`listen-only` 不产生响应，客户端报告超时。
 
 `return-query` 接受任意数据。`restart` 接受 `0x0000`（清除计数器）或 `0xFF00`（同时清除事件日志）。`ascii-delimiter` 的低字节必须为 0。其他子功能的数据必须为 `0x0000`。数据不符时，内存服务器返回异常 03。`clear-counters` 保留事件日志。
 
@@ -334,7 +349,7 @@ end
 
 ## 服务器
 
-`mb_server` 是 Modbus TCP、UDP、RTU 和 RTU over TCP 的内存服务器。不带参数时监听 `0.0.0.0:502`，并应答站号 1。
+`mb_server` 是 Modbus TCP、UDP、RTU、ASCII 和 RTU over TCP 的内存服务器。不带参数时监听 `0.0.0.0:502`，并应答站号 1。
 
 ```bash
 mb_server
@@ -354,15 +369,15 @@ mb_server --num-coils 1000 --num-discrete 1000 --num-holding 500 --num-input 500
 
 重复 `--modbus_address` 或 `--addr` 可服务多个站号。这些站号共享同一块内存映像，列表在进程运行期间保持不变。站号 0 是广播地址，不能被选为服务站。未列出的站号得不到响应。
 
-在 Modbus TCP 和 UDP 上，站号 0 和 255 表示服务器本身，始终会应答。在串口 RTU 和 RTU over TCP 上，站号 0 是广播。广播写入更新共享映像，不发送响应，广播读取得不到响应。
+在 Modbus TCP 和 UDP 上，站号 0 和 255 表示服务器本身，始终会应答。在串行链路和 RTU over TCP 上，站号 0 是广播。广播写入更新共享映像，不发送响应，广播读取得不到响应。
 
-完整但格式错误的请求（例如字节数不符）返回异常 03。在 TCP 上，协议号不为 0 的帧会被忽略，长度字段超出 2–254 会关闭连接。在 UDP 上，不是正好一帧的数据报会被忽略。在 RTU 上，CRC 错误的帧会被计数并丢弃，下一个请求照常处理。串口在服务期间发生故障时，进程报错退出。
+完整但格式错误的请求（例如字节数不符）返回异常 03。在 TCP 上，协议号不为 0 的帧会被忽略，长度字段超出 2–254 会关闭连接。在 UDP 上，不是正好一帧的数据报会被忽略。在串行链路上，CRC 或 LRC 错误的帧会被计数并丢弃，下一个请求照常处理。串口在服务期间发生故障时，进程报错退出。
 
-在串行链路上，`--frame-gap-us <MICROSECONDS>` 设置结束一个 RTU 帧的静默时间，范围 100–1000000。默认为 3.5 个字符时间，例如 19200 波特、每字符 11 位时为 2005，波特率高于 19200 时为 1750。分段到达的帧，只要内部停顿短于该值的两倍（不足 50 毫秒时按 50 毫秒计），仍会被接受。USB 转换器造成更长停顿时，可以调大该值。每个响应至少在请求之后经过这段时间才开始，操作系统还会增加最多几毫秒。
+在串行链路上，`--frame-gap-us <MICROSECONDS>` 设置结束一个 RTU 帧的静默时间，范围 100–1000000。它不能与 `--ascii` 同时使用。默认为 3.5 个字符时间，例如 19200 波特、每字符 11 位时为 2005，波特率高于 19200 时为 1750。分段到达的帧，只要内部停顿短于该值的两倍（不足 50 毫秒时按 50 毫秒计），仍会被接受。USB 转换器造成更长停顿时，可以调大该值。每个响应至少在请求之后经过这段时间才开始，操作系统还会增加最多几毫秒。
 
 监听方式按下面选择：
 
-- `--device` 在该串口上打开 Modbus RTU。
+- `--device` 在该串口上打开 Modbus RTU，加上 `--ascii` 则为 Modbus ASCII。
 - `--udp` 提供 Modbus UDP，默认地址和端口相同。它不能与 `--device`、`--rtu-over-tcp` 或 `--idle-timeout` 同时使用。
 - `--rtu-over-tcp` 在 TCP 上提供 RTU 帧。`--ip` 默认 `0.0.0.0`，`--port` 默认 502。
 - `--ip`，或者既没有 `--ip` 也没有 `--device`，提供 Modbus TCP。默认地址是 `0.0.0.0` 端口 502。
@@ -398,7 +413,7 @@ coil,0,1
 
 应用行为遵循 MODBUS Application Protocol Specification V1.1b3。串行链路成帧和 TCP MBAP 头在配套的实现指南中规定。
 
-客户端和内存服务器在 TCP、UDP、RTU 和 RTU over TCP 上实现了 V1.1b3 中除 43/13 以外的全部公开功能码。串行链路满足串行链路指南的 Basic 等级。数量限制与规范一致：线圈和离散输入 1–2000，寄存器读取 1–125，FC 15 最多 1968 个线圈，FC 16 最多 123 个寄存器，FC 23 写入最多 121 个寄存器。
+客户端和内存服务器在 TCP、UDP、RTU、ASCII 和 RTU over TCP 上实现了 V1.1b3 中除 43/13 以外的全部公开功能码。串行链路满足串行链路指南 Regular 等级对寻址、广播、波特率、校验和传输模式的要求。电气接口取决于所用的串口转换器。数量限制与规范一致：线圈和离散输入 1–2000，寄存器读取 1–125，FC 15 最多 1968 个线圈，FC 16 最多 123 个寄存器，FC 23 写入最多 121 个寄存器。
 
 | 功能码 | 命令 | 说明 |
 | --- | --- | --- |
@@ -427,7 +442,6 @@ coil,0,1
 
 客户端使用 tokio-modbus 0.17.0，并自行检查每个响应。服务器使用自己的成帧、请求解析和响应编码。下列项目不在本版本中。除最后一项外，都以 [issue](https://github.com/alfred-hong/mb-rs/issues) 跟踪。
 
-- Modbus ASCII
 - 每条 RTU 响应前后的 RS-485 RTS
 - FC 43/13 CANopen 通用参考。V1.1b3 把 MEI 类型 13 分配给 CiA，且未公布载荷。服务器返回异常 01。
 

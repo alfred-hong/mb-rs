@@ -1,5 +1,6 @@
-//! Listeners and receive loops for Modbus TCP, UDP, RTU over TCP, and serial RTU.
+//! Listeners and receive loops for Modbus TCP, UDP, RTU over TCP, serial RTU, and serial ASCII.
 
+use crate::ascii::{AsciiFramer, Event, encode};
 use crate::rtu::{Expect, Found, Framer, crc16};
 use crate::runtime::{ModbusData, ModbusService, ServerRuntime, log_line};
 use crate::serial::SerialSettings;
@@ -13,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UdpSocket};
 use tokio::sync::RwLock;
 use tokio::task::JoinSet;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use tokio_serial::SerialStream;
 
 /// Transaction id, protocol id, and length.
@@ -212,6 +213,65 @@ async fn answer_frames<S: AsyncWrite + Unpin>(
         }
     }
     Ok(())
+}
+
+/// Transmission mode of a serial line.
+#[derive(Debug, Clone, Copy)]
+pub enum SerialMode {
+    /// The silence that ends a frame.
+    Rtu(Duration),
+    Ascii,
+}
+
+async fn serve_line<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    service: &ModbusService,
+    mode: SerialMode,
+) -> io::Result<()> {
+    match mode {
+        SerialMode::Rtu(gap) => serve_rtu(stream, service, RtuTiming::serial(gap), None).await,
+        SerialMode::Ascii => serve_ascii(stream, service).await,
+    }
+}
+
+/// Answer ASCII requests until the stream ends. A damaged frame is counted and dropped.
+pub async fn serve_ascii<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    service: &ModbusService,
+) -> io::Result<()> {
+    let mut framer = AsciiFramer::new();
+    let mut delimiter = service.delimiter().await;
+    let mut chunk = [0u8; 512];
+    loop {
+        let read = stream.read(&mut chunk).await?;
+        if read == 0 {
+            return Ok(());
+        }
+        let now = Instant::now();
+        for character in &chunk[..read] {
+            let (station, pdu) = match framer.push(*character, delimiter, now) {
+                None => continue,
+                Some(Event::Damaged) => {
+                    service.communication_error().await;
+                    continue;
+                }
+                Some(Event::Frame { station, pdu }) => (station, pdu),
+            };
+            // An exception reply from another device. See `answer_frames`.
+            if pdu[0] >= 0x80 {
+                service.bus_message().await;
+                continue;
+            }
+            if let Some(reply) = service.respond(station, &pdu).await {
+                stream
+                    .write_all(&encode(station, &reply, delimiter))
+                    .await?;
+                stream.flush().await?;
+            }
+            // A new delimiter applies to the messages after this reply.
+            delimiter = service.delimiter().await;
+        }
+    }
 }
 
 /// Keepalive is set on the listener, and each accepted connection inherits it.
@@ -431,24 +491,30 @@ pub async fn open_serial(
 }
 
 /// Answer requests on an open serial port until Ctrl+C, or until the port fails.
-pub async fn run_rtu_server(
+pub async fn run_serial_server(
     mut serial: SerialStream,
     device_path: &Path,
-    gap: Duration,
+    mode: SerialMode,
     runtime: ServerRuntime,
     data: Arc<RwLock<ModbusData>>,
 ) -> anyhow::Result<()> {
     let service = ModbusService::new(data, &runtime);
-    let timing = RtuTiming::serial(gap);
-    println!("Modbus RTU server listening on {}", device_path.display());
+    let label = match mode {
+        SerialMode::Rtu(_) => "RTU",
+        SerialMode::Ascii => "ASCII",
+    };
+    println!(
+        "Modbus {label} server listening on {}",
+        device_path.display()
+    );
     println!("Press Ctrl+C to stop the server");
     tokio::select! {
         signal = tokio::signal::ctrl_c() => {
             signal?;
-            println!("\nRTU server stopped");
+            println!("\n{label} server stopped");
             Ok(())
         }
-        served = serve_rtu(&mut serial, &service, timing, None) => {
+        served = serve_line(&mut serial, &service, mode) => {
             let reason = served.err().map_or_else(|| "end of stream".to_string(), |err| err.to_string());
             Err(anyhow::anyhow!("serial device {} failed: {reason}", device_path.display()))
         }

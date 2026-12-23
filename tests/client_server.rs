@@ -2022,7 +2022,7 @@ mod serial {
         fn client(&self, args: &[&str]) -> Output {
             Command::new(env!("CARGO_BIN_EXE_mb_client"))
                 .args(args)
-                .args(["--device", &self.client_path, "--response-timeout", "2"])
+                .args(["--device", &self.client_path])
                 .output()
                 .expect("spawn mb_client")
         }
@@ -2045,6 +2045,52 @@ mod serial {
         expect_server_rejects(
             &["--device", "/dev/null", "--frame-gap-us", "99"],
             "100..=1000000",
+        );
+    }
+
+    #[test]
+    fn every_public_function_works_over_ascii() {
+        let line = Line::with(&["--ascii"]);
+        check_every_public_function(|args| line.client(&[args, &["--ascii"]].concat()));
+
+        let write = [
+            "write", "holding", "--unit", "0", "--value", "77", "--ascii", "--addr",
+        ];
+        let text = expect_ok(&line.client(&[&write[..], &["0"]].concat()));
+        assert!(text.contains("not confirmed"), "{text}");
+
+        let ascii = [
+            "--addr",
+            "1",
+            "--ascii",
+            "--response-timeout",
+            "1",
+            "--retries",
+            "0",
+        ];
+        let change = [
+            "diagnostics",
+            "--sub",
+            "ascii-delimiter",
+            "--data",
+            "0x2100",
+        ];
+        expect_ok(&line.client(&[&change[..], &ascii].concat()));
+        let read = ["read", "holding", "--unit", "0", "-v"];
+        expect_no_response(&line.client(&[&read[..], &ascii].concat()));
+        let bang = ["--ascii-delimiter", "0x21"];
+        let output = line.client(&[&read[..], &ascii, &bang].concat());
+        assert!(expect_ok(&output).contains("0        77"));
+        let frame = "tx 3A 30 31 30 33 30 30 30 30 30 30 30 31 46 42 0D 21";
+        assert!(stderr(&output).contains(frame), "{output:?}");
+    }
+
+    #[test]
+    fn ascii_needs_a_serial_line() {
+        expect_server_rejects(&["--ascii"], "--device");
+        expect_server_rejects(
+            &["--device", "/dev/null", "--ascii", "--frame-gap-us", "5000"],
+            "cannot be used with",
         );
     }
 

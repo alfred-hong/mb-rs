@@ -1,5 +1,7 @@
 mod actions;
 mod address;
+mod ascii;
+mod ascii_link;
 mod cli;
 mod decode;
 mod link;
@@ -426,6 +428,8 @@ fn connection_flag_before_command(text: &str) -> bool {
         "'--stop-bits'",
         "'--data-bits'",
         "'--flow-control'",
+        "'--ascii'",
+        "'--ascii-delimiter'",
         "'--modbus_address'",
         "'--addr'",
         "'--verbose'",
