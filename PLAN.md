@@ -145,8 +145,8 @@ Rename the address flags, shorten the READMEs, add CSV examples, and publish. Ol
 - [x] No offset flag exists, so none was renamed
 - [x] Rewrite both READMEs and comment every example command
 - [x] `examples/server-map.csv` and `examples/modscan-test.csv`, checked by an integration test
-- [ ] Publish 1.2.6 to crates.io
-- [ ] GitHub release `v1.2.6` with the Linux binaries
+- [x] Publish 1.2.6 to crates.io
+- [x] GitHub release `v1.2.6` with the Linux binaries
 
 ### 2026-12-24 upgrade
 - [x] Raise anyhow to 1.0.105, backon to 1.7.1, clap to 4.6.10, clap_complete to 4.6.12, jiff to 1.1.1, and tokio to 1.55.0, and refresh `Cargo.lock`
