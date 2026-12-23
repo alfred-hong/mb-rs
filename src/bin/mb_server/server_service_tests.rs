@@ -1,23 +1,19 @@
-//! In-memory service, listener selection, and the TCP MEI rewrite.
+//! In-memory service and listener selection.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::runtime::{
-    IdleTimeoutStream, ModbusData, ModbusService, ServerListen, ServerRuntime, adjust_mei_frame,
-    pop_mbap_frame, server_listen,
-};
-use tokio::io::AsyncReadExt;
-use tokio_modbus::prelude::{ExceptionCode, Request, Response, SlaveRequest};
-use tokio_modbus::server::Service;
+use crate::runtime::{ModbusData, ModbusService, ServerListen, ServerRuntime, server_listen};
+use tokio_modbus::prelude::{ExceptionCode, Request, Response};
 
 fn runtime(units: &[u8]) -> ServerRuntime {
     ServerRuntime {
         units: units.to_vec(),
         verbose: false,
         timeout_secs: 5,
+        idle: None,
         delay: Duration::ZERO,
         forced: None,
         silence_writes: false,
@@ -37,66 +33,6 @@ fn test_modbus_data_new() {
     assert_eq!(data.holding_registers.len(), 300);
     assert_eq!(data.input_registers.len(), 400);
     assert!(data.discrete_inputs.iter().all(|bit| !bit));
-}
-
-#[test]
-fn an_unsupported_mei_type_becomes_a_device_id_read() {
-    let flag = std::sync::atomic::AtomicBool::new(false);
-    let coil = std::sync::atomic::AtomicBool::new(false);
-    let holding = [
-        0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x00, 0x00, 0x01,
-    ];
-    assert_eq!(adjust_mei_frame(&holding, &flag, &coil), holding);
-    assert!(!flag.load(std::sync::atomic::Ordering::SeqCst));
-
-    let mei14 = [
-        0x00, 0x02, 0x00, 0x00, 0x00, 0x05, 0x01, 0x2B, 0x0E, 0x01, 0x00,
-    ];
-    assert_eq!(adjust_mei_frame(&mei14, &flag, &coil), mei14);
-    assert!(!flag.load(std::sync::atomic::Ordering::SeqCst));
-
-    let mei13 = [0x00, 0x11, 0x00, 0x00, 0x00, 0x04, 0x01, 0x2B, 0x0D, 0x00];
-    let adjusted = adjust_mei_frame(&mei13, &flag, &coil);
-    assert!(flag.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(!coil.load(std::sync::atomic::Ordering::SeqCst));
-    assert_eq!(
-        adjusted,
-        [
-            0x00, 0x11, 0x00, 0x00, 0x00, 0x05, 0x01, 0x2B, 0x0E, 0x04, 0x00
-        ]
-    );
-
-    let mut buffered = mei13.to_vec();
-    buffered.extend_from_slice(&holding);
-    let first = pop_mbap_frame(&mut buffered).expect("mei frame");
-    assert_eq!(first, mei13);
-    let second = pop_mbap_frame(&mut buffered).expect("holding frame");
-    assert_eq!(second, holding);
-    assert!(buffered.is_empty());
-}
-
-#[test]
-fn an_illegal_coil_value_becomes_off_and_sets_the_flag() {
-    let mei = std::sync::atomic::AtomicBool::new(false);
-    let coil = std::sync::atomic::AtomicBool::new(false);
-    let on = [
-        0x00, 0x20, 0x00, 0x00, 0x00, 0x06, 0x01, 0x05, 0x00, 0xAC, 0xFF, 0x00,
-    ];
-    assert_eq!(adjust_mei_frame(&on, &mei, &coil), on);
-    assert!(!coil.load(std::sync::atomic::Ordering::SeqCst));
-
-    let illegal = [
-        0x00, 0x21, 0x00, 0x00, 0x00, 0x06, 0x01, 0x05, 0x00, 0xAC, 0x00, 0x01,
-    ];
-    let adjusted = adjust_mei_frame(&illegal, &mei, &coil);
-    assert!(coil.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(!mei.load(std::sync::atomic::Ordering::SeqCst));
-    assert_eq!(
-        adjusted,
-        [
-            0x00, 0x21, 0x00, 0x00, 0x00, 0x06, 0x01, 0x05, 0x00, 0xAC, 0x00, 0x00
-        ]
-    );
 }
 
 #[test]
@@ -147,7 +83,7 @@ async fn test_modbus_service_read_coils_valid() {
     let service = service(data, &[1]);
     let request = Request::ReadCoils(0, 3);
 
-    let result = service.call(SlaveRequest { slave: 1, request }).await;
+    let result = service.call(1, request).await;
     assert!(result.is_ok());
 
     if let Ok(Some(Response::ReadCoils(coils))) = result {
@@ -168,7 +104,7 @@ async fn test_modbus_service_read_coils_out_of_bounds() {
     // Try to read beyond available coils
     let request = Request::ReadCoils(3, 5); // starts at 3, wants 5 coils = addresses 3,4,5,6,7 but only 0-4 exist
 
-    let result = service.call(SlaveRequest { slave: 1, request }).await;
+    let result = service.call(1, request).await;
     assert!(result.is_err());
     assert_eq!(result.unwrap_err(), ExceptionCode::IllegalDataAddress);
 }
@@ -186,7 +122,7 @@ async fn test_modbus_service_read_holding_registers() {
 
     let request = Request::ReadHoldingRegisters(5, 3);
 
-    let result = service.call(SlaveRequest { slave: 1, request }).await;
+    let result = service.call(1, request).await;
     assert!(result.is_ok());
 
     if let Ok(Some(Response::ReadHoldingRegisters(registers))) = result {
@@ -206,7 +142,7 @@ async fn test_modbus_service_write_single_coil() {
 
     let request = Request::WriteSingleCoil(3, true);
 
-    let result = service.call(SlaveRequest { slave: 1, request }).await;
+    let result = service.call(1, request).await;
     assert!(result.is_ok());
 
     if let Ok(Some(Response::WriteSingleCoil(addr, value))) = result {
@@ -228,7 +164,7 @@ async fn test_modbus_service_write_single_register() {
 
     let request = Request::WriteSingleRegister(2, 12345);
 
-    let result = service.call(SlaveRequest { slave: 1, request }).await;
+    let result = service.call(1, request).await;
     assert!(result.is_ok());
 
     if let Ok(Some(Response::WriteSingleRegister(addr, value))) = result {
@@ -251,7 +187,7 @@ async fn test_modbus_service_write_multiple_coils() {
     let values = [true, false, true];
     let request = Request::WriteMultipleCoils(1, values.to_vec().into());
 
-    let result = service.call(SlaveRequest { slave: 1, request }).await;
+    let result = service.call(1, request).await;
     assert!(result.is_ok());
 
     if let Ok(Some(Response::WriteMultipleCoils(addr, qty))) = result {
@@ -277,10 +213,7 @@ async fn test_modbus_service_ignores_other_unit_ids() {
     let service = service(data.clone(), &[1]);
     let request = Request::WriteSingleCoil(0, true);
 
-    let result = service
-        .call(SlaveRequest { slave: 2, request })
-        .await
-        .unwrap();
+    let result = service.call(2, request).await.unwrap();
     assert!(result.is_none());
 
     let data_lock = data.read().await;
@@ -311,25 +244,13 @@ fn test_server_listen_defaults_to_all_interfaces() {
 }
 
 #[tokio::test]
-async fn test_idle_timeout_closes_silent_stream() {
-    let (_client, server) = tokio::io::duplex(16);
-    let mut timed = IdleTimeoutStream::new(server, Duration::from_millis(30));
-    let mut buf = [0u8; 4];
-    let n = timed.read(&mut buf).await.unwrap();
-    assert_eq!(n, 0);
-}
-
-#[tokio::test]
 async fn broadcast_write_updates_memory_without_a_response() {
     let data = Arc::new(tokio::sync::RwLock::new(ModbusData::from_seed(
         4, 1, 4, 1, 3,
     )));
     let service = service(data.clone(), &[1, 2]);
     let written = service
-        .call(SlaveRequest {
-            slave: 0,
-            request: Request::WriteSingleRegister(1, 77),
-        })
+        .call(0, Request::WriteSingleRegister(1, 77))
         .await
         .unwrap();
     assert!(written.is_none());
@@ -337,10 +258,7 @@ async fn broadcast_write_updates_memory_without_a_response() {
 
     let before = data.read().await.holding_registers[0];
     let read = service
-        .call(SlaveRequest {
-            slave: 0,
-            request: Request::ReadHoldingRegisters(0, 1),
-        })
+        .call(0, Request::ReadHoldingRegisters(0, 1))
         .await
         .unwrap();
     assert!(read.is_none());
@@ -354,28 +272,16 @@ async fn stations_share_one_image_and_unknown_ids_stay_silent() {
     )));
     let service = service(data.clone(), &[1, 2]);
     service
-        .call(SlaveRequest {
-            slave: 2,
-            request: Request::WriteSingleCoil(0, true),
-        })
+        .call(2, Request::WriteSingleCoil(0, true))
         .await
         .unwrap();
     let seen = service
-        .call(SlaveRequest {
-            slave: 1,
-            request: Request::ReadCoils(0, 1),
-        })
+        .call(1, Request::ReadCoils(0, 1))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(seen, Response::ReadCoils(vec![true]));
-    let ignored = service
-        .call(SlaveRequest {
-            slave: 3,
-            request: Request::ReadCoils(0, 1),
-        })
-        .await
-        .unwrap();
+    let ignored = service.call(3, Request::ReadCoils(0, 1)).await.unwrap();
     assert!(ignored.is_none());
 }
 
@@ -388,20 +294,12 @@ async fn forced_exception_does_not_write_and_other_functions_do() {
     let mut policy = runtime(&[1]);
     policy.forced = Some((0x06, ExceptionCode::IllegalDataAddress));
     let service = ModbusService::new(data.clone(), &policy);
-    let denied = service
-        .call(SlaveRequest {
-            slave: 1,
-            request: Request::WriteSingleRegister(1, 9),
-        })
-        .await;
+    let denied = service.call(1, Request::WriteSingleRegister(1, 9)).await;
     assert_eq!(denied.unwrap_err(), ExceptionCode::IllegalDataAddress);
     assert_eq!(data.read().await.holding_registers[1], original);
 
     service
-        .call(SlaveRequest {
-            slave: 1,
-            request: Request::WriteSingleCoil(0, true),
-        })
+        .call(1, Request::WriteSingleCoil(0, true))
         .await
         .unwrap()
         .unwrap();
@@ -418,10 +316,7 @@ async fn silence_skips_a_write() {
     policy.silence_writes = true;
     let service = ModbusService::new(data.clone(), &policy);
     let response = service
-        .call(SlaveRequest {
-            slave: 1,
-            request: Request::WriteSingleRegister(0, 5),
-        })
+        .call(1, Request::WriteSingleRegister(0, 5))
         .await
         .unwrap();
     assert!(response.is_none());
@@ -438,10 +333,7 @@ async fn delay_waits_before_a_normal_response() {
     let service = ModbusService::new(data, &policy);
     let started = std::time::Instant::now();
     service
-        .call(SlaveRequest {
-            slave: 1,
-            request: Request::ReadHoldingRegisters(0, 1),
-        })
+        .call(1, Request::ReadHoldingRegisters(0, 1))
         .await
         .unwrap()
         .unwrap();

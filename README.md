@@ -33,7 +33,15 @@ mb_server completions bash
 
 ## Addresses
 
-`--unit` is the coil or register. `--modbus_address` and `--addr` are the station. They are the same flag. The client uses station 0 when the flag is omitted. The server answers station 1 unless the flag names other stations.
+`--unit` is the coil or register. `--modbus_address` and `--addr` are the station. They are the same flag.
+
+| | Modbus TCP | Serial RTU |
+| --- | --- | --- |
+| Client, flag omitted | station 255, the device at that IP address | an error; `--addr` is required |
+| Client, accepted | 0-255. 0 and 255 both mean the device itself. Use 1-247 for a device behind a gateway | 1-247, or 0 to broadcast a write |
+| Server, flag omitted | station 1, and 0 and 255 | station 1, and broadcasts to 0 |
+
+The server accepts 1-247 for this flag. Stations 248-255 are reserved on a serial line.
 
 `--unit` accepts three forms:
 
@@ -65,11 +73,11 @@ Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, o
 | `--ip <address>` | TCP peer |
 | `--port <port>` | TCP port, default 502 |
 | `--device <path>` | Serial device, for example `/dev/ttyUSB0` or `COM1` |
-| `--baud <rate>` | Baud rate, default 9600 |
-| `--parity <none\|even\|odd>` | Parity, default `none` |
-| `--stop-bits <1\|2>` | Stop bits, default 1 |
-| `--data-bits <5\|6\|7\|8>` | Data bits, default 8 |
-| `--addr <id>` | Station. Default 0. Same as `--modbus_address` |
+| `--baud <rate>` | Baud rate, default 19200 |
+| `--parity <none\|even\|odd>` | Parity, default `even` |
+| `--stop-bits <1\|2>` | Stop bits. Default 1 with parity, 2 with `--parity none` |
+| `--data-bits <5\|6\|7\|8>` | Data bits, default 8. Modbus RTU needs 8 |
+| `--addr <id>` | Station. Default 255 on TCP. Required with `--device`. Same as `--modbus_address` |
 | `--response-timeout <SECONDS>` | Wait for the connection and for each response. Default 5. Separate from `--timeout` |
 | `--retries <COUNT>` | Extra attempts after a timeout or a broken connection. Default 2 |
 | `--verbose`, `-v` | Print each transmitted and received frame, prefixed `tx` and `rx` |
@@ -79,9 +87,15 @@ Connection flags follow the subcommand (`read`, `write`, `diagnostics`, `raw`, o
 
 The default `--retries 2` is the first try plus two more, three tries in all, then the command stops. `0` sends the request once. There is no extra wait between attempts. Each attempt still stops after `--response-timeout` seconds. The message from the last failed attempt is printed once.
 
-A Modbus exception, such as `IllegalDataAddress`, is the device's answer and is not sent again. Station 0 is not retried, because that address gets no response and a repeated write would store the value again.
+A Modbus exception, such as `IllegalDataAddress`, is the device's answer and is not sent again. A serial broadcast is sent once, because every device may already have stored it.
 
 A repeating `--timeout` scan retries inside each sample. When those attempts are used up, the failed sample stays on screen and the scan continues. Opening the connection is a new attempt each time. A request retry uses the connection that is already open. If that socket closes after the request has been sent, the remaining attempts fail immediately. A write whose response was lost may already be stored. A retry sends that write again.
+
+### Reply checks
+
+A TCP reply with another transaction id, protocol id, or station is ignored, and so is an RTU reply from another station or with a bad CRC. The client keeps waiting until `--response-timeout`. For station 0 or 255 on TCP, the station in the reply is not compared.
+
+A reply whose quantity, address, or echoed value differs from the request is an error, for example `the reply does not match the request: registers 1, expected 2`. It counts as a failed attempt, so `--retries` applies. `raw` applies the same check to the functions in the table below.
 
 ### Reads
 
@@ -100,7 +114,7 @@ mb_client read holding --ip 192.168.1.100 --addr 1 --unit 0 --qty 10
 mb_client read coil --ip 192.168.1.100 --addr 1 --unit 00001 --qty 8
 mb_client read discrete --ip 192.168.1.100 --addr 1 --unit 10001 --qty 8
 mb_client read input --ip 192.168.1.100 --addr 1 --unit 30001 --qty 4
-mb_client read coil --device /dev/ttyUSB0 --addr 1 --unit 0 --qty 8 --baud 9600
+mb_client read coil --device /dev/ttyUSB0 --addr 1 --unit 0 --qty 8 --baud 9600 --parity none
 mb_client read holding --ip 127.0.0.1 --addr 1 --unit 0 --qty 20 --timeout 10 --interval 500
 mb_client read holding --ip 127.0.0.1 --addr 1 --unit 0 --qty 4 --timeout 10 --log scan.log
 mb_client read holding --ip 127.0.0.1 --addr 1 --unit 0 --notation modicon
@@ -176,11 +190,11 @@ mb_client write <area> --unit <register> [--addr <station>] [--response-timeout 
 
 One coil uses FC 05. `--value 0` is sent as `0x0000` (OFF). Any other word, such as `1` or `0x0002`, is sent as `0xFF00` (ON). Several coils use FC 15, 2-1968 comma-separated words, with the same 0 / non-zero rule. More than 1968 values is rejected before connecting.
 
-On TCP, a function 05 frame whose value is not `0x0000` or `0xFF00` returns exception 03 and leaves the coil unchanged. `write coil` does not send those other values. `raw --function 5` rejects them before connecting, with `coil value must be FF00 or 0000`.
+A function 05 frame whose value is not `0x0000` or `0xFF00` returns exception 03 and leaves the coil unchanged. `write coil` does not send those other values. `raw --function 5` rejects them before connecting, with `coil value must be FF00 or 0000`.
 
 One holding register uses FC 06. Several use FC 16, at most 123 words.
 
-Station 0 is broadcast. A write is stored and no response is sent, so the client times out. That address is not retried.
+On a serial line, station 0 is broadcast. It accepts functions 05, 06, 15, 16, 21, and 22. The client sends the write once, waits 200 ms plus the time to transmit 256 characters, and exits with status 0. No device replies, so it prints that the write is not confirmed. A read, `read-write`, or `diagnostics` to station 0 stops before the port is opened.
 
 Mask write (FC 22) applies `(current AND --and) OR (--or AND NOT --and)`. Both masks are required. With the register holding `0x0012`:
 
@@ -210,7 +224,11 @@ mb_client read-write --ip 127.0.0.1 --addr 1 --read-unit 0 --read-qty 2 --unit 0
 
 FC 08 is a serial-line function. The memory server also answers it on TCP.
 
-`--sub` accepts a name or a number. `echo` is another name for `return-query`. For `ascii-delimiter`, the character is the high byte of `--data`, so `0x0A00` sets the delimiter to line feed. `listen-only` produces no response, so the client reports a timeout. `restart` with data `0xFF00` clears the counters and the event log.
+`--sub` accepts a name or a number. `echo` is another name for `return-query`. For `ascii-delimiter`, the character is the high byte of `--data`, so `0x0A00` sets the delimiter to line feed. `listen-only` produces no response, so the client reports a timeout.
+
+`return-query` accepts any data. `restart` accepts `0x0000`, which clears the counters, or `0xFF00`, which also clears the event log. `ascii-delimiter` needs a low byte of 0. Every other sub-function needs data `0x0000`. The memory server returns exception 03 for other data. `clear-counters` keeps the event log.
+
+In listen-only mode the server answers nothing. `restart` ends that mode and gets no response either, so the first attempt times out and the next one succeeds. With `--retries 0` the command reports a timeout although the server has restarted.
 
 ```bash
 mb_client diagnostics --ip 127.0.0.1 --addr 1 --sub return-query --data 0x1234
@@ -250,7 +268,7 @@ mb_client raw --ip 127.0.0.1 --addr 1 --function 3 --data 00,00,00,01
 ```bash
 mb_server
 mb_server --port 5020 --modbus_address 1 --modbus_address 2
-mb_server --ip 127.0.0.1 --port 5020 --timeout 12 --verbose
+mb_server --ip 127.0.0.1 --port 5020 --idle-timeout 12 --verbose
 mb_server --device /dev/ttyUSB0 --baud 9600 --parity even --stop-bits 1 --data-bits 8 --addr 1
 mb_server --rtu-over-tcp --port 5020
 mb_server --csv map.csv
@@ -259,9 +277,13 @@ mb_server --silence-writes
 mb_server --num-coils 1000 --num-discrete 1000 --num-holding 500 --num-input 500 --csv map.csv
 ```
 
-The server uses the same TCP and RTU flags as the client. `--timeout` is separate from the client scan window. The default is 5 seconds. It covers binding the TCP port, opening the serial port, and idle TCP connections.
+The server uses the same TCP and RTU flags as the client, with the same serial defaults. `--timeout` is separate from the client scan window. It is how many seconds opening the serial port may take, default 5. `--idle-timeout <SECONDS>` closes a TCP connection that has sent nothing for that long. The default 0 keeps connections open, and TCP keepalive finds peers that are gone. `--idle-timeout` cannot be combined with `--device`.
 
-Repeat `--modbus_address` or `--addr` to serve more than one station. Those stations share one memory image, and the list stays fixed for the process. Station 0 is the broadcast address and cannot be selected. A broadcast write updates the shared image and sends no response. A broadcast read gets no response. Any other id that was not listed gets no response.
+Repeat `--modbus_address` or `--addr` to serve more than one station. Those stations share one memory image, and the list stays fixed for the process. Station 0 is the broadcast address and cannot be selected. Any id that was not listed gets no response.
+
+On Modbus TCP, stations 0 and 255 mean the server itself and are always answered. On serial RTU and RTU over TCP, station 0 is broadcast. A broadcast write updates the shared image and sends no response, and a broadcast read gets no response.
+
+A request that is complete but malformed, such as a wrong byte count, returns exception 03. On TCP, a frame whose protocol id is not 0 is ignored, and a length field outside 2-254 closes the connection. On RTU, a frame with a bad CRC is counted and dropped, and the next request is served. A serial port that fails while serving ends the process with an error.
 
 The listener is chosen as follows:
 
@@ -300,7 +322,7 @@ The listen address, station list, snapshot path, delay, forced exception, and si
 
 Application behavior follows MODBUS Application Protocol Specification V1.1b3. Serial-line framing and the TCP MBAP header are specified in the companion implementation guides.
 
-The client and the TCP memory server implement every public function code in V1.1b3 except 43/13. Quantity limits match the specification: coils and discrete inputs 1-2000, register reads 1-125, FC 15 at most 1968 coils, FC 16 at most 123 registers, and FC 23 writes at most 121 registers.
+The client and the memory server implement every public function code in V1.1b3 except 43/13, on TCP, RTU, and RTU over TCP. The serial line meets the Basic class of the serial guide. Quantity limits match the specification: coils and discrete inputs 1-2000, register reads 1-125, FC 15 at most 1968 coils, FC 16 at most 123 registers, and FC 23 writes at most 121 registers.
 
 | Code | Command | Notes |
 | --- | --- | --- |
@@ -313,7 +335,7 @@ The client and the TCP memory server implement every public function code in V1.
 | 07 | `mb_client read exception-status` | first 8 coils, bit 0 is address 0 |
 | 08 | `mb_client diagnostics` | serial-line diagnostics |
 | 11 | `mb_client read event-counter` | status and event count |
-| 12 | `mb_client read event-log` | newest event first, 64 retained |
+| 12 | `mb_client read event-log` | newest event first, 64 retained, with the conditions each event records |
 | 17 | `mb_client read server-id` | station address, run status, `mb-rs` |
 | 20 | `mb_client read file` | file 1-65535, records 0-0x270F, reference type 6 |
 | 21 | `mb_client write file` | echoes the request |
@@ -323,29 +345,31 @@ The client and the TCP memory server implement every public function code in V1.
 | 43 / 14 | `mb_client read device-id` | MEI type 14 |
 | 43 / 13 | — | CANopen general reference is not implemented |
 
-A quantity of 0 or a quantity above the function limit returns exception 03 (illegal data value). An address outside the configured table returns exception 02 (illegal data address). An unknown function returns exception 01. On TCP, function 05 accepts only `0x0000` (OFF) and `0xFF00` (ON). Any other value returns exception 03 and leaves the coil unchanged. Reserved and user-defined function codes are not implemented. File records start at 0 until written. The FIFO read does not clear the queue. A FIFO count above 31 returns exception 03. An unknown device-identification object restarts a stream at object 0, and an unknown individual object returns exception 02.
+A quantity of 0 or a quantity above the function limit returns exception 03 (illegal data value). An address outside the configured table returns exception 02 (illegal data address). An unknown function returns exception 01. Function 05 accepts only `0x0000` (OFF) and `0xFF00` (ON). Any other value returns exception 03 and leaves the coil unchanged. Reserved and user-defined function codes are not implemented. File records start at 0 until written. The FIFO read does not clear the queue. A FIFO count above 31 returns exception 03. An unknown device-identification object restarts a stream at object 0, and an unknown individual object returns exception 02.
 
-Functions 07, 11, 12, and 17 are marked serial-line only in the specification. This server also answers them on TCP.
+Functions 07, 08, 11, 12, and 17 are marked serial-line only in the specification. This server also answers them on TCP.
 
-These items stay out of this release, because no current library can add them without dropping function codes this project already implements. tokio-modbus 0.17.0 is the stack in use. rs-modbus 2.0 and rmodbus 0.12 can frame ASCII and UDP, but their servers cover functions 01-06, 15, and 16 (rs-modbus also 17, 22, 23, and 43/14). They do not cover 07, 08, 11, 12, 20, 21, and 24. rodbus does not add ASCII.
+The client uses tokio-modbus 0.17.0 and checks each reply itself. The server has its own framing, request parsing, and response encoding. These items are not in this release. All but the last are tracked as [issues](https://github.com/alfred-hong/mb-rs/issues).
 
 - Modbus ASCII
 - Modbus UDP
 - RS-485 RTS around each RTU response
 - A configurable RTU inter-frame gap
-- Receiving FC 08, FC 20, and FC 21 on the built-in RTU server and the RTU-over-TCP server. The RTU framer rejects those function codes while guessing the frame length. Modbus TCP receives them. A client can still send them to another RTU device.
 - FC 43/13 CANopen general reference. V1.1b3 assigns MEI type 13 to CiA and does not publish the payload. The server returns exception 01.
 
-Limits that remain with tokio-modbus 0.17.0:
+Known limits:
 
-- Report Server ID (FC 17) is sent as a custom `0x11` PDU. `Response::ReportServerId` sizes the buffer one byte shorter than the bytes the encoder writes.
-- Bus communication-error, NAK, busy, and overrun counters stay 0. The codec drops a bad frame before it becomes a request, so those events are not visible to the server.
+- An RTU frame ends after 3.5 characters of silence, or 1.75 ms above 19200 baud. A gap of more than 1.5 characters inside a frame is not rejected, because the operating system and USB adapters do not report arrival times that precisely.
+- Serial behavior is tested on pseudo-terminals, which have no baud rate or parity. Timing on real serial hardware has not been tested.
+- The NAK, busy, and overrun counters stay 0. The server never sends a NAK or a busy answer, and the serial driver does not report overruns to it.
 - Exception codes 05 (acknowledge), 06 (server device busy), 08 (memory parity), 0A (gateway path unavailable), and 0B (gateway target failed to respond) are not produced. This process is a memory server, not a programming port and not a gateway.
 
 ## Errors
 
 - **Connection timeouts.** The message names the peer and how many seconds were allowed. After the retries are used up, that message is printed once.
 - **Modbus exceptions.** The exception name, such as `IllegalDataAddress`, is printed once and the request is not sent again.
+- **Reply mismatch.** `the reply does not match the request` names the field, the received value, and the expected value.
+- **Stations.** On a serial line, a missing `--addr`, a station of 248-255, or a request to station 0 that is not a write stops before the port is opened. `mb_server` rejects 0 and 248-255.
 - **Validation.** A rejected quantity, address, file reference, station id, interval, coil value, or diagnostics name states the accepted range. `--qty` outside 1-2000 or 1-125, a file record outside 0-9999, more than 1968 coil values, more than 123 holding values, or a function 23 write outside 1-121 stops before a connection is opened. `raw --function 5` with a value other than `FF,00` or `00,00` stops with `coil value must be FF00 or 0000`. `--swap-bytes` and `--order lsrf` without `--decode` stop before a connection is opened. A negative number is reported as an invalid value.
 - **Flag order.** `--ip`, `--device`, `--addr`, and the other connection flags follow the command. Using one of them before `read` or `write` says to put it after the command.
 - **Read-only areas.** Writing discrete inputs or input registers stops before a connection is opened.

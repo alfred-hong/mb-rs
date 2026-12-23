@@ -18,16 +18,20 @@ exclude = [
 
 [dependencies]
 anyhow = "1.0.105"
+async-trait = "0.1"
 backon = { version = "1.7.1", default-features = false, features = ["std", "tokio-sleep"] }
 clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.12"
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 tokio = { version = "1.55.0", features = ["full"] }
-tokio-modbus = { version = "0.17.0", features = ["tcp-server", "rtu-server", "rtu-over-tcp-server"] }
+tokio-modbus = "0.17.0"
 tokio-serial = "5.5.0"
 
 [dev-dependencies]
 tokio-test = "0.4.6"
+
+[target.'cfg(unix)'.dev-dependencies]
+serialport = { version = "4.10.1", default-features = false }
 
 # The profile that 'dist' will build with
 [profile.dist]

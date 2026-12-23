@@ -1,8 +1,9 @@
 //! Serial-line settings shared by the client and the server.
 
 use clap::ValueEnum;
+use std::path::Path;
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Parity {
     None,
     Even,
@@ -19,7 +20,7 @@ impl From<Parity> for tokio_serial::Parity {
     }
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum StopBits {
     #[value(name = "1")]
     One,
@@ -36,7 +37,7 @@ impl From<StopBits> for tokio_serial::StopBits {
     }
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum DataBits {
     #[value(name = "5")]
     Five,
@@ -56,5 +57,58 @@ impl From<DataBits> for tokio_serial::DataBits {
             DataBits::Seven => tokio_serial::DataBits::Seven,
             DataBits::Eight => tokio_serial::DataBits::Eight,
         }
+    }
+}
+
+/// One serial line. The specification's default is 19200 baud with even parity.
+#[derive(Debug, Clone, Copy)]
+pub struct SerialSettings {
+    pub baud: u32,
+    pub parity: Parity,
+    pub stop_bits: StopBits,
+    pub data_bits: DataBits,
+}
+
+impl SerialSettings {
+    /// `stop_bits` defaults to one with parity and two without, so a character stays 11 bits.
+    pub fn new(
+        baud: u32,
+        parity: Parity,
+        stop_bits: Option<StopBits>,
+        data_bits: DataBits,
+    ) -> Self {
+        let stop_bits = stop_bits.unwrap_or(match parity {
+            Parity::None => StopBits::Two,
+            Parity::Even | Parity::Odd => StopBits::One,
+        });
+        Self {
+            baud,
+            parity,
+            stop_bits,
+            data_bits,
+        }
+    }
+
+    pub fn builder(&self, device: &Path) -> tokio_serial::SerialPortBuilder {
+        tokio_serial::new(device.to_string_lossy(), self.baud)
+            .parity(self.parity.into())
+            .stop_bits(self.stop_bits.into())
+            .data_bits(self.data_bits.into())
+    }
+
+    /// Start bit, data bits, parity bit, and stop bits.
+    pub fn bits_per_character(&self) -> u32 {
+        let data = match self.data_bits {
+            DataBits::Five => 5,
+            DataBits::Six => 6,
+            DataBits::Seven => 7,
+            DataBits::Eight => 8,
+        };
+        let parity = u32::from(self.parity != Parity::None);
+        let stop = match self.stop_bits {
+            StopBits::One => 1,
+            StopBits::Two => 2,
+        };
+        1 + data + parity + stop
     }
 }

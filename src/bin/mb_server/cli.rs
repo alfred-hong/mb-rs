@@ -9,7 +9,7 @@ use std::{net::IpAddr, path::PathBuf};
     author,
     version,
     about = "Modbus TCP and RTU memory server",
-    after_help = "EXAMPLES:\n    mb_server\n    mb_server --port 5020 --modbus_address 1 --modbus_address 2\n    mb_server --rtu-over-tcp --port 5020\n    mb_server --device /dev/ttyUSB0 --baud 9600"
+    after_help = "EXAMPLES:\n    mb_server\n    mb_server --port 5020 --modbus_address 1 --modbus_address 2\n    mb_server --rtu-over-tcp --port 5020\n    mb_server --device /dev/ttyUSB0 --addr 1"
 )]
 pub struct Cli {
     /// IP address to bind to (TCP only)
@@ -25,23 +25,23 @@ pub struct Cli {
     pub device: Option<PathBuf>,
 
     /// Baud rate for serial communication (RTU only)
-    #[arg(long, default_value_t = 9600, display_order = 4)]
+    #[arg(long, default_value_t = 19200, display_order = 4)]
     pub baud: u32,
 
     /// Parity for serial communication (RTU only)
-    #[arg(long, value_enum, default_value = "none", display_order = 5)]
+    #[arg(long, value_enum, default_value = "even", display_order = 5)]
     pub parity: Parity,
 
-    /// Stop bits for serial communication (RTU only)
-    #[arg(long, value_enum, default_value = "1", display_order = 6)]
-    pub stop_bits: StopBits,
+    /// Stop bits for serial communication (RTU only). The default is 1 with parity and 2 without
+    #[arg(long, value_enum, display_order = 6)]
+    pub stop_bits: Option<StopBits>,
 
     /// Data bits for serial communication (RTU only)
     #[arg(long, value_enum, default_value = "8", display_order = 7)]
     pub data_bits: DataBits,
 
     /// Modbus station address. Repeat the flag for more than one station. `--addr` is the same flag.
-    /// Station 0 is rejected. Omitting the flag serves station 1.
+    /// Stations are 1-247. Omitting the flag serves station 1.
     #[arg(
         long = "modbus_address",
         visible_alias = "addr",
@@ -51,9 +51,19 @@ pub struct Cli {
     )]
     pub units: Vec<u8>,
 
-    /// Timeout for binding, opening the serial port, and idle TCP connections, in seconds
+    /// Seconds to wait for the serial port to open
     #[arg(long, default_value_t = 5, display_order = 9)]
     pub timeout: u64,
+
+    /// Close a TCP connection after this many seconds without a request. 0 keeps it open
+    #[arg(
+        long = "idle-timeout",
+        default_value_t = 0,
+        value_name = "SECONDS",
+        conflicts_with = "device",
+        display_order = 9
+    )]
+    pub idle_timeout: u64,
 
     /// Number of coils (0-65535)
     #[arg(long, default_value_t = 10000, display_order = 10)]
@@ -122,6 +132,11 @@ pub fn served_stations(units: &[u8]) -> anyhow::Result<Vec<u8>> {
     } else {
         units.to_vec()
     };
+    if let Some(reserved) = stations.iter().find(|station| **station > 247) {
+        return Err(anyhow::anyhow!(
+            "station {reserved} is reserved; --modbus_address accepts 1-247"
+        ));
+    }
     if stations.contains(&0) {
         return Err(anyhow::anyhow!(
             "station 0 is the broadcast address and cannot be selected with --modbus_address"

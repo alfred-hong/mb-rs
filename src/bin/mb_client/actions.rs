@@ -1,8 +1,9 @@
 use crate::address::{FileReadGroup, FileWriteGroup};
 use crate::cli::{AddressNotation, Common, DecodeArgs, DeviceIdCode, ReadTiming};
 use crate::decode;
+use crate::link::is_broadcast_function;
 use crate::session::{
-    connect_to_modbus, each_read, modbus_operation_with_timeout, transport_retries,
+    Access, connect_to_modbus, each_read, modbus_operation_with_timeout, transport_retries,
 };
 use crate::table::{AddressStyle, print_register_table};
 use std::borrow::Cow;
@@ -46,7 +47,7 @@ pub fn reject_readonly(area: &str, command: &str) -> anyhow::Error {
 }
 
 pub async fn read_exception_status(common: &Common, timing: &ReadTiming) -> anyhow::Result<()> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     each_read(timing, async || {
         let response = call_custom(
             &mut client,
@@ -75,7 +76,7 @@ pub async fn read_exception_status(common: &Common, timing: &ReadTiming) -> anyh
 }
 
 pub async fn read_event_counter(common: &Common, timing: &ReadTiming) -> anyhow::Result<()> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     each_read(timing, async || {
         let response = call_custom(
             &mut client,
@@ -100,7 +101,7 @@ pub async fn read_event_counter(common: &Common, timing: &ReadTiming) -> anyhow:
 }
 
 pub async fn read_event_log(common: &Common, timing: &ReadTiming) -> anyhow::Result<()> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     each_read(timing, async || {
         let response = call_custom(
             &mut client,
@@ -137,7 +138,7 @@ pub async fn read_event_log(common: &Common, timing: &ReadTiming) -> anyhow::Res
 }
 
 pub async fn read_server_id(common: &Common, timing: &ReadTiming) -> anyhow::Result<()> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     each_read(timing, async || {
         let response = modbus_operation_with_timeout(
             async || client.call(Request::ReportServerId).await,
@@ -173,7 +174,7 @@ pub async fn read_fifo(
     timing: &ReadTiming,
 ) -> anyhow::Result<()> {
     decode::ensure_decode_flags(decode_options)?;
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     each_read(timing, async || {
         let response = call_custom(
             &mut client,
@@ -218,7 +219,7 @@ pub async fn read_file(
 ) -> anyhow::Result<()> {
     decode::ensure_decode_flags(decode_options)?;
     let payload = encode_file_read(groups)?;
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     each_read(timing, async || {
         let response = call_custom(
             &mut client,
@@ -245,7 +246,7 @@ pub async fn read_device_id(
     object: u8,
     timing: &ReadTiming,
 ) -> anyhow::Result<()> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     each_read(timing, async || {
         let response = modbus_operation_with_timeout(
             async || {
@@ -282,7 +283,7 @@ pub async fn read_device_id(
 }
 
 pub async fn diagnostics(common: &Common, sub: u16, data: u16) -> anyhow::Result<()> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     if sub == 0x0004 {
         println!(
             "Listen-only mode sends no response. A timeout means the server entered that mode."
@@ -318,7 +319,7 @@ pub async fn write_mask(
     and_mask: u16,
     or_mask: u16,
 ) -> anyhow::Result<()> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Write).await?;
     modbus_operation_with_timeout(
         async || client.masked_write_register(addr, and_mask, or_mask).await,
         "mask write register",
@@ -328,7 +329,7 @@ pub async fn write_mask(
     .await?;
     println!(
         "Mask-wrote holding register {addr}: AND {and_mask:#06X}, OR {or_mask:#06X} (Modbus address: {})",
-        common.unit
+        common.station()
     );
     Ok(())
 }
@@ -345,7 +346,7 @@ pub async fn write_file(common: &Common, groups: &[FileWriteGroup]) -> anyhow::R
     println!(
         "Wrote {} file group(s) (Modbus address: {})",
         groups.len(),
-        common.unit
+        common.station()
     );
     for group in groups {
         println!(
@@ -374,7 +375,7 @@ pub async fn read_write(
 ) -> anyhow::Result<()> {
     decode::ensure_decode_flags(decode_options)?;
     ensure_read_write_count(values.len())?;
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Read).await?;
     let registers = modbus_operation_with_timeout(
         async || {
             client
@@ -390,7 +391,7 @@ pub async fn read_write(
         "Wrote {} holding register(s) at {write_addr}, then read {} at {read_addr} (Modbus address: {})",
         values.len(),
         registers.len(),
-        common.unit
+        common.station()
     );
     decode::print_words(
         &registers,
@@ -552,7 +553,12 @@ pub async fn raw_request(common: &Common, function: u8, data: &[u8]) -> anyhow::
         anyhow::bail!("function code must be 1-127");
     }
     let request = request_from_raw(function, data)?;
-    let mut client = connect_to_modbus(common).await?;
+    let access = if is_broadcast_function(function) {
+        Access::Write
+    } else {
+        Access::Read
+    };
+    let mut client = connect_to_modbus(common, access).await?;
     modbus_operation_with_timeout(
         async || client.call(request.clone()).await,
         "raw request",
@@ -563,7 +569,7 @@ pub async fn raw_request(common: &Common, function: u8, data: &[u8]) -> anyhow::
 }
 
 async fn custom(common: &Common, code: u8, bytes: &[u8], name: &str) -> anyhow::Result<Response> {
-    let mut client = connect_to_modbus(common).await?;
+    let mut client = connect_to_modbus(common, Access::Write).await?;
     call_custom(
         &mut client,
         code,
@@ -691,14 +697,39 @@ fn word_at(bytes: &[u8], offset: usize) -> anyhow::Result<u16> {
     Ok(u16::from_be_bytes([pair[0], pair[1]]))
 }
 
-fn event_name(event: u8) -> &'static str {
-    match event {
-        0x04 => "listen only",
-        0x00 => "restart",
-        0x80 => "receive",
-        0x40 => "send",
-        _ => "event",
-    }
+/// Name one event log byte and the conditions its bits report.
+fn event_name(event: u8) -> String {
+    let (kind, conditions): (&str, &[(u8, &str)]) = match event {
+        0x00 => return "restart".to_string(),
+        0x04 => return "listen only".to_string(),
+        0x80.. => (
+            "receive",
+            &[
+                (0x02, "communication error"),
+                (0x10, "character overrun"),
+                (0x20, "listen only"),
+                (0x40, "broadcast"),
+            ],
+        ),
+        0x40.. => (
+            "send",
+            &[
+                (0x01, "exception 1-3"),
+                (0x02, "exception 4"),
+                (0x04, "exception 5-6"),
+                (0x08, "exception 7"),
+                (0x10, "write timeout"),
+                (0x20, "listen only"),
+            ],
+        ),
+        _ => return "event".to_string(),
+    };
+    conditions
+        .iter()
+        .filter(|(bit, _)| event & bit != 0)
+        .fold(kind.to_string(), |text, (_, name)| {
+            format!("{text}, {name}")
+        })
 }
 
 fn diagnostic_name(sub: u16) -> &'static str {

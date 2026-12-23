@@ -33,7 +33,15 @@ mb_server completions bash
 
 ## 地址
 
-`--unit` 是线圈或寄存器。`--modbus_address` 和 `--addr` 是站号，二者是同一个参数。客户端省略该参数时使用站号 0。服务器默认应答站号 1，除非该参数指定了其他站号。
+`--unit` 是线圈或寄存器。`--modbus_address` 和 `--addr` 是站号，二者是同一个参数。
+
+| | Modbus TCP | 串口 RTU |
+| --- | --- | --- |
+| 客户端，省略该参数 | 站号 255，即该 IP 地址上的设备 | 报错，必须提供 `--addr` |
+| 客户端，可接受的值 | 0–255。0 和 255 都表示设备本身。网关后面的设备使用 1–247 | 1–247，或用 0 广播写入 |
+| 服务器，省略该参数 | 站号 1，以及 0 和 255 | 站号 1，以及发往 0 的广播 |
+
+服务器的该参数接受 1–247。站号 248–255 在串行链路上是保留的。
 
 `--unit` 接受三种写法：
 
@@ -65,11 +73,11 @@ mb_server completions bash
 | `--ip <address>` | TCP 对端 |
 | `--port <port>` | TCP 端口，默认 502 |
 | `--device <path>` | 串口设备，例如 `/dev/ttyUSB0` 或 `COM1` |
-| `--baud <rate>` | 波特率，默认 9600 |
-| `--parity <none\|even\|odd>` | 校验，默认 `none` |
-| `--stop-bits <1\|2>` | 停止位，默认 1 |
-| `--data-bits <5\|6\|7\|8>` | 数据位，默认 8 |
-| `--addr <id>` | 站号。默认 0。与 `--modbus_address` 相同 |
+| `--baud <rate>` | 波特率，默认 19200 |
+| `--parity <none\|even\|odd>` | 校验，默认 `even` |
+| `--stop-bits <1\|2>` | 停止位。有校验时默认 1，`--parity none` 时默认 2 |
+| `--data-bits <5\|6\|7\|8>` | 数据位，默认 8。Modbus RTU 需要 8 |
+| `--addr <id>` | 站号。TCP 默认 255。使用 `--device` 时必填。与 `--modbus_address` 相同 |
 | `--response-timeout <SECONDS>` | 等待连接和每次响应的秒数。默认 5。与 `--timeout` 不同 |
 | `--retries <COUNT>` | 超时或连接中断后的额外尝试次数。默认 2 |
 | `--verbose`、`-v` | 打印每个发送和接收的帧，前缀分别为 `tx` 和 `rx` |
@@ -79,9 +87,15 @@ mb_server completions bash
 
 默认 `--retries 2` 是首次尝试再加两次，一共三次，然后命令停止。`0` 只发送一次。两次尝试之间没有额外等待。每次尝试仍在 `--response-timeout` 秒后停止。只打印最后一次失败的消息。
 
-Modbus 异常（例如 `IllegalDataAddress`）是设备的回答，不会再次发送。站号 0 不重试，因为该地址没有响应，重复写入会再次保存该值。
+Modbus 异常（例如 `IllegalDataAddress`）是设备的回答，不会再次发送。串口广播只发送一次，因为每台设备都可能已经保存了该值。
 
 重复的 `--timeout` 扫描在每个采样内部重试。这些尝试用完后，失败的采样留在屏幕上，扫描继续。每次打开连接都是一次新的尝试。请求重试使用已经打开的连接。如果请求发出后套接字关闭，剩余尝试立即失败。响应丢失的写入可能已经保存。重试会再次发送该写入。
+
+### 响应检查
+
+事务号、协议号或站号不同的 TCP 响应会被忽略，来自其他站号或 CRC 错误的 RTU 响应也会被忽略。客户端继续等待，直到 `--response-timeout`。在 TCP 上使用站号 0 或 255 时，不比较响应中的站号。
+
+响应的数量、地址或回显值与请求不同则报错，例如 `the reply does not match the request: registers 1, expected 2`。这算作一次失败的尝试，因此 `--retries` 适用。`raw` 对下方功能码表中的功能执行同样的检查。
 
 ### 读取
 
@@ -100,7 +114,7 @@ mb_client read holding --ip 192.168.1.100 --addr 1 --unit 0 --qty 10
 mb_client read coil --ip 192.168.1.100 --addr 1 --unit 00001 --qty 8
 mb_client read discrete --ip 192.168.1.100 --addr 1 --unit 10001 --qty 8
 mb_client read input --ip 192.168.1.100 --addr 1 --unit 30001 --qty 4
-mb_client read coil --device /dev/ttyUSB0 --addr 1 --unit 0 --qty 8 --baud 9600
+mb_client read coil --device /dev/ttyUSB0 --addr 1 --unit 0 --qty 8 --baud 9600 --parity none
 mb_client read holding --ip 127.0.0.1 --addr 1 --unit 0 --qty 20 --timeout 10 --interval 500
 mb_client read holding --ip 127.0.0.1 --addr 1 --unit 0 --qty 4 --timeout 10 --log scan.log
 mb_client read holding --ip 127.0.0.1 --addr 1 --unit 0 --notation modicon
@@ -176,11 +190,11 @@ mb_client write <area> --unit <register> [--addr <station>] [--response-timeout 
 
 单个线圈使用 FC 05。`--value 0` 发送为 `0x0000`（OFF）。其他任何字，例如 `1` 或 `0x0002`，发送为 `0xFF00`（ON）。多个线圈使用 FC 15，为 2–1968 个逗号分隔的字，规则同样是 0 为 OFF、非 0 为 ON。超过 1968 个值会在连接之前被拒绝。
 
-在 TCP 上，功能码 05 的帧如果值不是 `0x0000` 或 `0xFF00`，返回异常 03，线圈保持不变。`write coil` 不会发送这些其他值。`raw --function 5` 在连接之前拒绝它们，消息为 `coil value must be FF00 or 0000`。
+功能码 05 的帧如果值不是 `0x0000` 或 `0xFF00`，返回异常 03，线圈保持不变。`write coil` 不会发送这些其他值。`raw --function 5` 在连接之前拒绝它们，消息为 `coil value must be FF00 or 0000`。
 
 单个保持寄存器使用 FC 06。多个使用 FC 16，最多 123 个字。
 
-站号 0 是广播。写入会被保存，但不发送响应，因此客户端超时。该地址不重试。
+在串行链路上，站号 0 是广播，接受功能码 05、06、15、16、21 和 22。客户端发送一次写入，等待 200 毫秒加上传输 256 个字符的时间，然后以状态 0 退出。没有设备会响应，因此它会提示写入未经确认。对站号 0 的读取、`read-write` 或 `diagnostics` 会在打开串口之前停止。
 
 屏蔽写（FC 22）按 `(当前值 AND --and) OR (--or AND NOT --and)` 计算。两个掩码都必填。寄存器当前为 `0x0012` 时：
 
@@ -210,7 +224,11 @@ mb_client read-write --ip 127.0.0.1 --addr 1 --read-unit 0 --read-qty 2 --unit 0
 
 FC 08 是串行链路功能。内存服务器在 TCP 上也会应答它。
 
-`--sub` 接受名称或数字。`echo` 是 `return-query` 的另一个名称。对 `ascii-delimiter`，字符是 `--data` 的高字节，因此 `0x0A00` 把分隔符设为换行。`listen-only` 不产生响应，客户端报告超时。`restart` 且数据为 `0xFF00` 时，清除计数器和事件日志。
+`--sub` 接受名称或数字。`echo` 是 `return-query` 的另一个名称。对 `ascii-delimiter`，字符是 `--data` 的高字节，因此 `0x0A00` 把分隔符设为换行。`listen-only` 不产生响应，客户端报告超时。
+
+`return-query` 接受任意数据。`restart` 接受 `0x0000`（清除计数器）或 `0xFF00`（同时清除事件日志）。`ascii-delimiter` 的低字节必须为 0。其他子功能的数据必须为 `0x0000`。数据不符时，内存服务器返回异常 03。`clear-counters` 保留事件日志。
+
+在只听模式下，服务器不应答任何请求。`restart` 会结束该模式，但同样没有响应，因此首次尝试超时，下一次成功。使用 `--retries 0` 时，服务器虽已重启，命令仍报告超时。
 
 ```bash
 mb_client diagnostics --ip 127.0.0.1 --addr 1 --sub return-query --data 0x1234
@@ -250,7 +268,7 @@ mb_client raw --ip 127.0.0.1 --addr 1 --function 3 --data 00,00,00,01
 ```bash
 mb_server
 mb_server --port 5020 --modbus_address 1 --modbus_address 2
-mb_server --ip 127.0.0.1 --port 5020 --timeout 12 --verbose
+mb_server --ip 127.0.0.1 --port 5020 --idle-timeout 12 --verbose
 mb_server --device /dev/ttyUSB0 --baud 9600 --parity even --stop-bits 1 --data-bits 8 --addr 1
 mb_server --rtu-over-tcp --port 5020
 mb_server --csv map.csv
@@ -259,9 +277,13 @@ mb_server --silence-writes
 mb_server --num-coils 1000 --num-discrete 1000 --num-holding 500 --num-input 500 --csv map.csv
 ```
 
-服务器使用与客户端相同的 TCP 和 RTU 参数。`--timeout` 与客户端的扫描窗口不同。默认 5 秒。它覆盖绑定 TCP 端口、打开串口，以及空闲的 TCP 连接。
+服务器使用与客户端相同的 TCP 和 RTU 参数，串口默认值也相同。`--timeout` 与客户端的扫描窗口不同，它是打开串口允许的秒数，默认 5。`--idle-timeout <SECONDS>` 关闭在这段时间内没有发送任何数据的 TCP 连接。默认 0 表示保持连接，由 TCP keepalive 发现已经消失的对端。`--idle-timeout` 不能与 `--device` 同时使用。
 
-重复 `--modbus_address` 或 `--addr` 可服务多个站号。这些站号共享同一块内存映像，列表在进程运行期间保持不变。站号 0 是广播地址，不能被选为服务站。广播写入更新共享映像，不发送响应。广播读取得不到响应。未列出的其他站号也得不到响应。
+重复 `--modbus_address` 或 `--addr` 可服务多个站号。这些站号共享同一块内存映像，列表在进程运行期间保持不变。站号 0 是广播地址，不能被选为服务站。未列出的站号得不到响应。
+
+在 Modbus TCP 上，站号 0 和 255 表示服务器本身，始终会应答。在串口 RTU 和 RTU over TCP 上，站号 0 是广播。广播写入更新共享映像，不发送响应，广播读取得不到响应。
+
+完整但格式错误的请求（例如字节数不符）返回异常 03。在 TCP 上，协议号不为 0 的帧会被忽略，长度字段超出 2–254 会关闭连接。在 RTU 上，CRC 错误的帧会被计数并丢弃，下一个请求照常处理。串口在服务期间发生故障时，进程报错退出。
 
 监听方式按下面选择：
 
@@ -300,7 +322,7 @@ coil,0,1
 
 应用行为遵循 MODBUS Application Protocol Specification V1.1b3。串行链路成帧和 TCP MBAP 头在配套的实现指南中规定。
 
-客户端和 TCP 内存服务器实现了 V1.1b3 中除 43/13 以外的全部公开功能码。数量限制与规范一致：线圈和离散输入 1–2000，寄存器读取 1–125，FC 15 最多 1968 个线圈，FC 16 最多 123 个寄存器，FC 23 写入最多 121 个寄存器。
+客户端和内存服务器在 TCP、RTU 和 RTU over TCP 上实现了 V1.1b3 中除 43/13 以外的全部公开功能码。串行链路满足串行链路指南的 Basic 等级。数量限制与规范一致：线圈和离散输入 1–2000，寄存器读取 1–125，FC 15 最多 1968 个线圈，FC 16 最多 123 个寄存器，FC 23 写入最多 121 个寄存器。
 
 | 功能码 | 命令 | 说明 |
 | --- | --- | --- |
@@ -313,7 +335,7 @@ coil,0,1
 | 07 | `mb_client read exception-status` | 前 8 个线圈，位 0 是地址 0 |
 | 08 | `mb_client diagnostics` | 串行链路诊断 |
 | 11 | `mb_client read event-counter` | 状态和事件计数 |
-| 12 | `mb_client read event-log` | 最新事件在前，保留 64 条 |
+| 12 | `mb_client read event-log` | 最新事件在前，保留 64 条，并显示每个事件记录的状况 |
 | 17 | `mb_client read server-id` | 站号、运行状态、`mb-rs` |
 | 20 | `mb_client read file` | 文件号 1–65535，记录 0–0x270F，引用类型 6 |
 | 21 | `mb_client write file` | 回显请求 |
@@ -323,29 +345,31 @@ coil,0,1
 | 43 / 14 | `mb_client read device-id` | MEI 类型 14 |
 | 43 / 13 | — | 未实现 CANopen 通用参考 |
 
-数量为 0 或超过该功能上限时返回异常 03（非法数据值）。配置表之外的地址返回异常 02（非法数据地址）。未知功能返回异常 01。在 TCP 上，功能码 05 只接受 `0x0000`（OFF）和 `0xFF00`（ON）。其他值返回异常 03，线圈保持不变。保留功能码和用户自定义功能码未实现。文件记录在写入之前的值为 0。FIFO 读取不会清空队列。FIFO 计数超过 31 返回异常 03。未知的设备标识流对象会从对象 0 重新开始，未知的单个对象返回异常 02。
+数量为 0 或超过该功能上限时返回异常 03（非法数据值）。配置表之外的地址返回异常 02（非法数据地址）。未知功能返回异常 01。功能码 05 只接受 `0x0000`（OFF）和 `0xFF00`（ON）。其他值返回异常 03，线圈保持不变。保留功能码和用户自定义功能码未实现。文件记录在写入之前的值为 0。FIFO 读取不会清空队列。FIFO 计数超过 31 返回异常 03。未知的设备标识流对象会从对象 0 重新开始，未知的单个对象返回异常 02。
 
-规范把功能码 07、11、12 和 17 标为仅用于串行链路。本服务器在 TCP 上也会应答它们。
+规范把功能码 07、08、11、12 和 17 标为仅用于串行链路。本服务器在 TCP 上也会应答它们。
 
-下列项目留在本版本之外，因为现有库无法在保留本项目已经实现的功能码的同时加入它们。当前使用的协议栈是 tokio-modbus 0.17.0。rs-modbus 2.0 和 rmodbus 0.12 可以成帧 ASCII 和 UDP，但它们的服务器只覆盖功能码 01–06、15 和 16（rs-modbus 另外覆盖 17、22、23 和 43/14）。它们不覆盖 07、08、11、12、20、21 和 24。rodbus 不提供 ASCII。
+客户端使用 tokio-modbus 0.17.0，并自行检查每个响应。服务器使用自己的成帧、请求解析和响应编码。下列项目不在本版本中。除最后一项外，都以 [issue](https://github.com/alfred-hong/mb-rs/issues) 跟踪。
 
 - Modbus ASCII
 - Modbus UDP
 - 每条 RTU 响应前后的 RS-485 RTS
 - 可配置的 RTU 帧间间隔
-- 在内置 RTU 服务器和 RTU-over-TCP 服务器上接收 FC 08、FC 20 和 FC 21。RTU 成帧器在猜测帧长时拒绝这些功能码。Modbus TCP 可以接收它们。客户端仍可以把它们发给另一台 RTU 设备。
 - FC 43/13 CANopen 通用参考。V1.1b3 把 MEI 类型 13 分配给 CiA，且未公布载荷。服务器返回异常 01。
 
-仍受 tokio-modbus 0.17.0 限制的部分：
+已知限制：
 
-- 报告服务器标识（FC 17）以自定义 `0x11` PDU 发送。`Response::ReportServerId` 分配的缓冲区比编码器写入的字节少一个字节。
-- 总线通信错误、NAK、忙和超限计数保持为 0。编解码器在坏帧成为请求之前就丢弃它，因此服务器看不到这些事件。
+- RTU 帧在静默 3.5 个字符后结束，波特率高于 19200 时为 1.75 毫秒。帧内超过 1.5 个字符的间隔不会被拒绝，因为操作系统和 USB 转换器无法如此精确地报告到达时间。
+- 串口行为在伪终端上测试，伪终端没有波特率和校验。尚未在真实串口硬件上测试时序。
+- NAK、忙和超限计数保持为 0。服务器从不发送 NAK 或忙应答，串口驱动也不向它报告超限。
 - 不产生异常码 05（确认）、06（服务器设备忙）、08（存储器奇偶校验）、0A（网关路径不可用）和 0B（网关目标设备响应失败）。本进程是内存服务器，不是编程口，也不是网关。
 
 ## 错误
 
 - **连接超时。** 消息写明对端和允许的秒数。重试用完后，该消息只打印一次。
 - **Modbus 异常。** 异常名称（例如 `IllegalDataAddress`）只打印一次，请求不会再次发送。
+- **响应不匹配。** `the reply does not match the request` 会写明字段、收到的值和期望的值。
+- **站号。** 在串行链路上，缺少 `--addr`、站号为 248–255，或向站号 0 发送非写入请求，都会在打开串口之前停止。`mb_server` 拒绝 0 和 248–255。
 - **参数校验。** 被拒绝的数量、地址、文件引用、站号、间隔、线圈值或诊断名称会写明可接受的范围。`--qty` 超出 1–2000 或 1–125、文件记录超出 0–9999、线圈值超过 1968 个、保持寄存器值超过 123 个，或功能码 23 的写入超出 1–121，都会在打开连接之前停止。`raw --function 5` 的值不是 `FF,00` 或 `00,00` 时，以 `coil value must be FF00 or 0000` 停止。没有 `--decode` 时使用 `--swap-bytes` 或 `--order lsrf`，会在打开连接之前停止。负数会被报告为无效值。
 - **参数顺序。** `--ip`、`--device`、`--addr` 和其他连接参数写在命令之后。把它们写在 `read` 或 `write` 之前时，会提示放到命令后面。
 - **只读数据区。** 写入离散输入或输入寄存器会在打开连接之前停止。

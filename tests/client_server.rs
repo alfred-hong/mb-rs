@@ -437,26 +437,20 @@ fn response_delay_is_visible_to_the_client() {
 }
 
 #[test]
-fn broadcast_write_updates_the_shared_image() {
+fn tcp_unit_0_and_an_omitted_station_reach_the_device() {
     let server = Server::start(&[]);
-    let output = run_client(
+    assert_client_ok(
         server.port,
         &[
-            "write",
-            "holding",
-            "--addr",
-            "0",
-            "--unit",
-            "0",
-            "--value",
-            "77",
-            "--response-timeout",
-            "1",
+            "write", "holding", "--addr", "0", "--unit", "0", "--value", "77",
         ],
+        "Wrote holding",
     );
-    expect_no_response(&output);
-    let holding = read_holding(server.port, 1, 0, 1);
-    assert!(holding.contains("0        77"), "{holding}");
+    assert_client_ok(
+        server.port,
+        &["read", "holding", "--unit", "0"],
+        "0        77",
+    );
 }
 
 #[test]
@@ -479,6 +473,7 @@ fn device_failure_exception_does_not_return_the_register() {
 #[test]
 fn server_rejects_bad_arguments_and_snapshots() {
     expect_server_rejects(&["--modbus_address", "0"], "broadcast");
+    expect_server_rejects(&["--modbus_address", "248"], "1-247");
     expect_server_rejects(
         &["--ip", "127.0.0.1", "--device", "/dev/null"],
         "cannot be used with",
@@ -564,7 +559,7 @@ fn server_reports_a_port_already_in_use() {
 
 #[test]
 fn idle_client_is_disconnected() {
-    let server = Server::start(&["--timeout", "1"]);
+    let server = Server::start(&["--idle-timeout", "1"]);
     let addr = format!("127.0.0.1:{}", server.port);
     let mut stream = std::net::TcpStream::connect(addr).expect("connect");
     stream
@@ -1435,5 +1430,160 @@ fn validation_errors_name_the_limit_before_connecting() {
             !text.contains("Connection refused"),
             "validation opened a connection for {args:?}:\n{text}"
         );
+    }
+}
+
+/// `mb_client` and `mb_server` on two pseudo-terminals joined by a relay.
+#[cfg(unix)]
+mod serial {
+    use super::*;
+    use serialport::{SerialPort, TTYPort};
+    use std::io::{Read, Write};
+
+    struct Line {
+        server: Child,
+        client_path: String,
+        // The kernel removes a pseudo-terminal when its last handle closes.
+        _ends: [TTYPort; 2],
+    }
+
+    impl Drop for Line {
+        fn drop(&mut self) {
+            let _ = self.server.kill();
+            let _ = self.server.wait();
+        }
+    }
+
+    fn relay(mut from: TTYPort, mut to: TTYPort) {
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 256];
+            loop {
+                match from.read(&mut chunk) {
+                    Ok(size) if to.write_all(&chunk[..size]).is_ok() => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::TimedOut => {}
+                    _ => return,
+                }
+            }
+        });
+    }
+
+    impl Line {
+        fn start() -> Self {
+            let (mut near, client_end) = TTYPort::pair().expect("client pseudo-terminal");
+            let (mut far, server_end) = TTYPort::pair().expect("server pseudo-terminal");
+            for port in [&mut near, &mut far] {
+                port.set_timeout(Duration::from_millis(50)).unwrap();
+            }
+            relay(
+                near.try_clone_native().unwrap(),
+                far.try_clone_native().unwrap(),
+            );
+            relay(far, near);
+            let mut server = Command::new(env!("CARGO_BIN_EXE_mb_server"))
+                .args(["--device", &server_end.name().unwrap()])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("spawn mb_server");
+            let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+            assert!(
+                lines.any(|line| line.is_ok_and(|line| line.contains("listening"))),
+                "mb_server did not open the serial line"
+            );
+            Self {
+                server,
+                client_path: client_end.name().unwrap(),
+                _ends: [client_end, server_end],
+            }
+        }
+
+        fn client(&self, args: &[&str]) -> Output {
+            Command::new(env!("CARGO_BIN_EXE_mb_client"))
+                .args(args)
+                .args(["--device", &self.client_path, "--response-timeout", "2"])
+                .output()
+                .expect("spawn mb_client")
+        }
+    }
+
+    #[test]
+    fn every_public_function_works_over_rtu() {
+        let line = Line::start();
+        for (args, needle) in [
+            (&["write", "coil", "--unit", "0", "--value", "1"][..], "ON"),
+            (
+                &["write", "coil", "--unit", "1", "--value", "0,1"],
+                "Wrote 2",
+            ),
+            (
+                &["read", "coil", "--unit", "0", "--qty", "3"],
+                "2        ON",
+            ),
+            (&["read", "discrete", "--unit", "0"], "OFF"),
+            (
+                &["write", "holding", "--unit", "0", "--value", "2"],
+                "Wrote",
+            ),
+            (
+                &["write", "holding", "--unit", "1", "--value", "18,9"],
+                "Wrote 2",
+            ),
+            (
+                &["read", "holding", "--unit", "0", "--qty", "125"],
+                "2        9",
+            ),
+            (&["read", "input", "--unit", "0"], "Read 1"),
+            (&["read", "exception-status"], "coil 0: ON"),
+            (
+                &["diagnostics", "--sub", "echo", "--data", "0xA537"],
+                "0xA537",
+            ),
+            (&["read", "event-counter"], "ready"),
+            (&["read", "event-log"], "receive"),
+            (&["read", "server-id"], "mb-rs"),
+            (&["write", "file", "--group", "4:7:1711,2"], "Wrote 1 file"),
+            (&["read", "file", "--group", "4:7:2"], "1711"),
+            (&["read", "fifo", "--unit", "0"], "count 2"),
+            (
+                &[
+                    "write", "mask", "--unit", "1", "--and", "0xF2", "--or", "0x25",
+                ],
+                "Mask",
+            ),
+            (
+                &[
+                    "read-write",
+                    "--read-unit",
+                    "1",
+                    "--unit",
+                    "3",
+                    "--value",
+                    "5",
+                ],
+                "1        23",
+            ),
+            (&["read", "device-id", "--code", "regular"], "VendorUrl"),
+        ] {
+            let text = expect_ok(&line.client(&[args, &["--addr", "1"]].concat()));
+            assert!(text.contains(needle), "{args:?}: {text}");
+        }
+        let unknown = line.client(&["raw", "--function", "65", "--addr", "1"]);
+        assert!(stderr(&unknown).contains("IllegalFunction"), "{unknown:?}");
+    }
+
+    #[test]
+    fn a_broadcast_write_succeeds_and_a_broadcast_read_is_refused() {
+        let line = Line::start();
+        let write = [
+            "write", "holding", "--unit", "0", "--value", "77", "--addr", "0",
+        ];
+        let text = expect_ok(&line.client(&write));
+        assert!(text.contains("not confirmed"), "{text}");
+        let read = expect_ok(&line.client(&["read", "holding", "--unit", "0", "--addr", "1"]));
+        assert!(read.contains("0        77"), "{read}");
+
+        let refused = line.client(&["read", "holding", "--unit", "0", "--addr", "0"]);
+        assert!(stderr(&refused).contains("writes only"), "{refused:?}");
+        let missing = line.client(&["read", "holding", "--unit", "0"]);
+        assert!(stderr(&missing).contains("requires --addr"), "{missing:?}");
     }
 }

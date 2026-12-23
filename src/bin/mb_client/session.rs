@@ -1,11 +1,14 @@
 use crate::cli::{Common, ReadTiming};
+use crate::link::{CheckedClient, ReplyFilter, SerialLine};
+use crate::rtu::frame_gap;
+use crate::serial::SerialSettings;
 use anyhow::Context as _;
 use backon::BackoffBuilder;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::net::SocketAddr;
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::{Duration, Instant, timeout};
 use tokio_modbus::client;
 use tokio_modbus::prelude::*;
@@ -13,9 +16,39 @@ use tokio_modbus::prelude::*;
 /// Extra attempts after the first try. The command stops when these are used up.
 pub const DEFAULT_RETRIES: u32 = 2;
 
-/// Retries for one request. Station 0 stays silent by specification, so a timeout there is not a failed delivery.
+/// Retries for one request. Every device may already have stored a broadcast, so it is sent once.
 pub fn transport_retries(common: &Common) -> u32 {
-    if common.unit == 0 { 0 } else { common.retries }
+    if common.is_broadcast() {
+        0
+    } else {
+        common.retries
+    }
+}
+
+/// What the requests on a connection do. A serial broadcast can only write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+}
+
+/// Reject a station the serial line guide does not allow.
+pub fn check_station(common: &Common, access: Access) -> anyhow::Result<()> {
+    if common.device.is_none() {
+        return Ok(());
+    }
+    match common.unit {
+        None => anyhow::bail!(
+            "a serial line requires --addr: 1-247, or 0 to broadcast a write to every station"
+        ),
+        Some(0) if access == Access::Read => {
+            anyhow::bail!("station 0 is broadcast and accepts writes only; use --addr 1-247")
+        }
+        Some(station @ 248..) => {
+            anyhow::bail!("station {station} is reserved on a serial line; use --addr 1-247")
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// Default bound for opening a connection and for one Modbus request.
@@ -219,7 +252,8 @@ pub async fn with_retries<T>(
     }
 }
 
-pub async fn connect_to_modbus(common: &Common) -> anyhow::Result<client::Context> {
+pub async fn connect_to_modbus(common: &Common, access: Access) -> anyhow::Result<client::Context> {
+    check_station(common, access)?;
     match (&common.ip, &common.device) {
         (None, None) => {
             anyhow::bail!("Must specify either --ip for TCP or --device for RTU")
@@ -229,28 +263,52 @@ pub async fn connect_to_modbus(common: &Common) -> anyhow::Result<client::Contex
             if common.verbose {
                 println!(
                     "Connecting to Modbus TCP server at {ip}:{} (Modbus address: {})...",
-                    common.port, common.unit
+                    common.port,
+                    common.station()
                 );
             }
             let ip = *ip;
             with_retries(common.retries, async || connect_tcp(common, ip).await).await
         }
         (None, Some(device)) => {
+            let settings = common.serial_settings();
             if common.verbose {
                 println!(
                     "Connecting to Modbus RTU device at {} (Baud: {}, Parity: {:?}, Stop Bits: {:?}, Data Bits: {:?}, Modbus address: {})...",
                     device.display(),
-                    common.baud,
-                    common.parity,
-                    common.stop_bits,
-                    common.data_bits,
-                    common.unit
+                    settings.baud,
+                    settings.parity,
+                    settings.stop_bits,
+                    settings.data_bits,
+                    common.station()
                 );
             }
             let device = device.clone();
-            with_retries(common.retries, async || connect_rtu(common, &device).await).await
+            let context = with_retries(common.retries, async || {
+                connect_rtu(common, settings, &device).await
+            })
+            .await?;
+            if common.is_broadcast() {
+                println!(
+                    "Station 0 is broadcast. No device replies, so the write is not confirmed."
+                );
+            }
+            Ok(context)
         }
     }
+}
+
+/// Connect with keepalive on and small writes sent at once, as the TCP guide recommends.
+async fn open_tcp(address: SocketAddr) -> std::io::Result<TcpStream> {
+    let socket = if address.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    socket.set_keepalive(true)?;
+    let stream = socket.connect(address).await?;
+    stream.set_nodelay(true)?;
+    Ok(stream)
 }
 
 async fn connect_tcp(
@@ -259,10 +317,12 @@ async fn connect_tcp(
 ) -> Result<client::Context, AttemptError> {
     let socket_addr = SocketAddr::new(ip, common.port);
     let connect_timeout = Duration::from_secs(common.response_timeout);
-    match timeout(connect_timeout, TcpStream::connect(socket_addr)).await {
+    match timeout(connect_timeout, open_tcp(socket_addr)).await {
         Ok(Ok(stream)) => {
             let stream = crate::trace::Trace::new(stream, common.verbose);
-            let ctx = client::tcp::attach_slave(stream, Slave(common.unit));
+            let filtered = ReplyFilter::tcp(stream);
+            let ctx = client::tcp::attach_slave(filtered, Slave(common.station()));
+            let ctx = CheckedClient::context(ctx, common.station(), None);
             if common.verbose {
                 println!(
                     "Successfully connected to Modbus TCP server at {ip}:{}",
@@ -284,26 +344,31 @@ async fn connect_tcp(
 
 async fn connect_rtu(
     common: &Common,
+    settings: SerialSettings,
     device: &std::path::Path,
 ) -> Result<client::Context, AttemptError> {
     let connect_timeout = Duration::from_secs(common.response_timeout);
     match timeout(connect_timeout, async {
-        let builder = tokio_serial::new(device.to_string_lossy(), common.baud)
-            .parity(common.parity.into())
-            .stop_bits(common.stop_bits.into())
-            .data_bits(common.data_bits.into());
-        tokio_serial::SerialStream::open(&builder)
+        tokio_serial::SerialStream::open(&settings.builder(device))
     })
     .await
     {
         Ok(Ok(mut serial)) => {
+            #[cfg(unix)]
             if let Err(err) = serial.set_exclusive(false)
                 && common.verbose
             {
                 println!("Warning: Could not disable exclusive access: {err}");
             }
             let serial = crate::trace::Trace::new(serial, common.verbose);
-            let ctx = client::rtu::attach_slave(serial, Slave(common.unit));
+            let line = SerialLine {
+                gap: frame_gap(settings.baud, settings.bits_per_character()),
+                baud: settings.baud,
+                bits_per_character: settings.bits_per_character(),
+            };
+            let filtered = ReplyFilter::rtu(serial, line.gap);
+            let ctx = client::rtu::attach_slave(filtered, Slave(common.station()));
+            let ctx = CheckedClient::context(ctx, common.station(), Some(line));
             if common.verbose {
                 println!(
                     "Successfully connected to Modbus RTU device at {}",

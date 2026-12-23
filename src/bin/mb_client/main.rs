@@ -2,7 +2,9 @@ mod actions;
 mod address;
 mod cli;
 mod decode;
+mod link;
 mod output;
+mod rtu;
 mod serial;
 mod session;
 mod table;
@@ -13,7 +15,9 @@ use tokio_modbus::client::{Reader, Writer};
 use actions::{area_style, ensure_write_coil_count, ensure_write_register_count, reject_readonly};
 use cli::{Cli, Command, ReadArea, WriteArea, parse_hex_payload};
 use decode::ensure_decode_flags;
-use session::{connect_to_modbus, each_read, modbus_operation_with_timeout, transport_retries};
+use session::{
+    Access, connect_to_modbus, each_read, modbus_operation_with_timeout, transport_retries,
+};
 use table::{print_coil_table, print_register_table, write_coil_table};
 
 use std::io::Write;
@@ -44,7 +48,7 @@ async fn main() -> anyhow::Result<()> {
                 common,
                 timing,
             } => {
-                let mut client = connect_to_modbus(&common).await?;
+                let mut client = connect_to_modbus(&common, Access::Read).await?;
                 each_read(&timing, async || {
                     let coils = modbus_operation_with_timeout(
                         async || client.read_coils(start, qty).await,
@@ -56,7 +60,7 @@ async fn main() -> anyhow::Result<()> {
                     let mut frame = format!(
                         "Read {} coil(s) (Modbus address: {}):\n",
                         coils.len(),
-                        common.unit
+                        common.station()
                     );
                     write_coil_table(&mut frame, &coils, start, area_style(common.notation, 0));
                     Ok(frame)
@@ -69,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
                 common,
                 timing,
             } => {
-                let mut client = connect_to_modbus(&common).await?;
+                let mut client = connect_to_modbus(&common, Access::Read).await?;
                 each_read(&timing, async || {
                     let inputs = modbus_operation_with_timeout(
                         async || client.read_discrete_inputs(start, qty).await,
@@ -81,7 +85,7 @@ async fn main() -> anyhow::Result<()> {
                     let mut frame = format!(
                         "Read {} discrete input(s) (Modbus address: {}):\n",
                         inputs.len(),
-                        common.unit
+                        common.station()
                     );
                     write_coil_table(&mut frame, &inputs, start, area_style(common.notation, 1));
                     Ok(frame)
@@ -96,7 +100,7 @@ async fn main() -> anyhow::Result<()> {
                 timing,
             } => {
                 ensure_decode_flags(&decode)?;
-                let mut client = connect_to_modbus(&common).await?;
+                let mut client = connect_to_modbus(&common, Access::Read).await?;
                 each_read(&timing, async || {
                     let registers = modbus_operation_with_timeout(
                         async || client.read_holding_registers(start, qty).await,
@@ -108,7 +112,7 @@ async fn main() -> anyhow::Result<()> {
                     let mut frame = format!(
                         "Read {} holding register(s) (Modbus address: {}):\n",
                         registers.len(),
-                        common.unit
+                        common.station()
                     );
                     decode::write_words(
                         &mut frame,
@@ -130,7 +134,7 @@ async fn main() -> anyhow::Result<()> {
                 timing,
             } => {
                 ensure_decode_flags(&decode)?;
-                let mut client = connect_to_modbus(&common).await?;
+                let mut client = connect_to_modbus(&common, Access::Read).await?;
                 each_read(&timing, async || {
                     let registers = modbus_operation_with_timeout(
                         async || client.read_input_registers(start, qty).await,
@@ -142,7 +146,7 @@ async fn main() -> anyhow::Result<()> {
                     let mut frame = format!(
                         "Read {} input register(s) (Modbus address: {}):\n",
                         registers.len(),
-                        common.unit
+                        common.station()
                     );
                     decode::write_words(
                         &mut frame,
@@ -195,7 +199,7 @@ async fn main() -> anyhow::Result<()> {
                 common,
             } => {
                 ensure_write_coil_count(values.len())?;
-                let mut client = connect_to_modbus(&common).await?;
+                let mut client = connect_to_modbus(&common, Access::Write).await?;
 
                 // Convert u16 values to bool values (0 = false, non-zero = true)
                 let bool_values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
@@ -212,7 +216,7 @@ async fn main() -> anyhow::Result<()> {
                     println!(
                         "Wrote coil at address {start} with value {} (Modbus address: {})",
                         if bool_values[0] { "ON" } else { "OFF" },
-                        common.unit
+                        common.station()
                     );
                 } else {
                     // Multiple coils write (FC 15)
@@ -227,7 +231,7 @@ async fn main() -> anyhow::Result<()> {
                         "Wrote {} coil(s) starting at address {} (Modbus address: {})",
                         bool_values.len(),
                         start,
-                        common.unit
+                        common.station()
                     );
                     print_coil_table(&bool_values, start, area_style(common.notation, 0));
                 }
@@ -238,7 +242,7 @@ async fn main() -> anyhow::Result<()> {
                 common,
             } => {
                 ensure_write_register_count(values.len())?;
-                let mut client = connect_to_modbus(&common).await?;
+                let mut client = connect_to_modbus(&common, Access::Write).await?;
 
                 if values.len() == 1 {
                     // Single register write (FC 6)
@@ -252,12 +256,17 @@ async fn main() -> anyhow::Result<()> {
                     if common.verbose {
                         println!(
                             "Wrote holding register at address {} with value {} (0x{:04X}) (Modbus address: {})",
-                            start, values[0], values[0], common.unit
+                            start,
+                            values[0],
+                            values[0],
+                            common.station()
                         );
                     } else {
                         println!(
                             "Wrote holding register at address {} with value {} (Modbus address: {})",
-                            start, values[0], common.unit
+                            start,
+                            values[0],
+                            common.station()
                         );
                     }
                 } else {
@@ -273,7 +282,7 @@ async fn main() -> anyhow::Result<()> {
                         "Wrote {} holding register(s) starting at address {} (Modbus address: {})",
                         values.len(),
                         start,
-                        common.unit
+                        common.station()
                     );
                     print_register_table(
                         &values,
@@ -395,6 +404,10 @@ mod client_cli_tests;
 #[cfg(test)]
 #[path = "client_decode_tests.rs"]
 mod client_decode_tests;
+
+#[cfg(test)]
+#[path = "client_link_tests.rs"]
+mod client_link_tests;
 
 #[cfg(test)]
 #[path = "client_output_tests.rs"]

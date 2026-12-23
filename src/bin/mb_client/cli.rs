@@ -1,4 +1,4 @@
-use crate::serial::{DataBits, Parity, StopBits};
+use crate::serial::{DataBits, Parity, SerialSettings, StopBits};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::{net::IpAddr, path::PathBuf};
 
@@ -41,7 +41,7 @@ fn validate_interval(text: &str) -> Result<u64, String> {
         .map_err(|_| format!("interval '{text}' must be a decimal number of milliseconds"))
 }
 
-/// Client station id. `0` is the broadcast address.
+/// Client station id. `0` is the broadcast address on a serial line.
 fn parse_station(text: &str) -> Result<u8, String> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(format!(
@@ -123,32 +123,32 @@ pub struct Common {
     pub device: Option<PathBuf>,
 
     /// Baud rate for serial communication (RTU only)
-    #[arg(long, default_value_t = 9600, display_order = 4)]
+    #[arg(long, default_value_t = 19200, display_order = 4)]
     pub baud: u32,
 
     /// Parity for serial communication (RTU only)
-    #[arg(long, value_enum, default_value = "none", display_order = 5)]
+    #[arg(long, value_enum, default_value = "even", display_order = 5)]
     pub parity: Parity,
 
-    /// Stop bits for serial communication (RTU only)
-    #[arg(long, value_enum, default_value = "1", display_order = 6)]
-    pub stop_bits: StopBits,
+    /// Stop bits for serial communication (RTU only). The default is 1 with parity and 2 without
+    #[arg(long, value_enum, display_order = 6)]
+    pub stop_bits: Option<StopBits>,
 
     /// Data bits for serial communication (RTU only)
     #[arg(long, value_enum, default_value = "8", display_order = 7)]
     pub data_bits: DataBits,
 
-    /// Modbus station address. `--addr` is the same flag.
+    /// Modbus station address. `--addr` is the same flag. TCP uses 255, the device itself, when
+    /// omitted. A serial line requires 1-247, or 0 to broadcast a write.
     #[arg(
         long = "modbus_address",
         visible_alias = "addr",
         value_name = "ADDRESS",
-        default_value_t = 0,
         value_parser = parse_station,
         allow_hyphen_values = true,
         display_order = 8
     )]
-    pub unit: u8,
+    pub unit: Option<u8>,
 
     /// Seconds to wait for the connection and for each response. This is separate from `--timeout`.
     #[arg(
@@ -160,7 +160,7 @@ pub struct Common {
     pub response_timeout: u64,
 
     /// Extra attempts after a timeout or a broken connection. The default is 2, then the command stops.
-    /// A Modbus exception is not retried. Station 0 is not retried, because that address gets no response.
+    /// A Modbus exception is not retried. A serial broadcast is not retried, because no device answers it.
     #[arg(
         long,
         default_value_t = crate::session::DEFAULT_RETRIES,
@@ -178,6 +178,25 @@ pub struct Common {
     /// Verbose output. Also prints each transmitted and received frame in hex.
     #[arg(long, short, display_order = 11)]
     pub verbose: bool,
+}
+
+/// Unit identifier for a device reached by its IP address.
+const DIRECT_TCP_UNIT: u8 = 0xFF;
+
+impl Common {
+    /// Station sent in the request.
+    pub fn station(&self) -> u8 {
+        self.unit.unwrap_or(DIRECT_TCP_UNIT)
+    }
+
+    /// Station 0 on a serial line reaches every device, and none of them answers.
+    pub fn is_broadcast(&self) -> bool {
+        self.device.is_some() && self.station() == 0
+    }
+
+    pub fn serial_settings(&self) -> SerialSettings {
+        SerialSettings::new(self.baud, self.parity, self.stop_bits, self.data_bits)
+    }
 }
 
 /// How addresses are printed. Input still accepts decimal, `0x`, and area references.

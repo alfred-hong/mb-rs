@@ -193,7 +193,7 @@ fn decode_flags_select_format_order_and_byte_swap() {
                 },
         } => {
             assert_eq!(qty, 4);
-            assert_eq!(common.unit, 3);
+            assert_eq!(common.unit, Some(3));
             assert_eq!(decode.formats, vec![DecodeFormat::I32, DecodeFormat::F32]);
             assert_eq!(decode.order, RegisterOrder::Lsrf);
             assert!(decode.swap_bytes);
@@ -261,7 +261,7 @@ fn scan_flags_default_to_one_second_and_pdu_addresses() {
             );
             assert_eq!(common.response_timeout, 2);
             assert_eq!(common.retries, 2);
-            assert_eq!(transport_retries(&common), 0);
+            assert_eq!(transport_retries(&common), 2);
             assert_eq!(common.notation, AddressNotation::Modicon);
         }
         other => panic!("expected holding read, got {other:?}"),

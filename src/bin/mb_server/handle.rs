@@ -1,4 +1,5 @@
-use crate::runtime::ModbusData;
+use crate::pdu::words;
+use crate::runtime::{Diagnostics, ModbusData};
 use tokio_modbus::bytes::Bytes;
 use tokio_modbus::prelude::*;
 
@@ -8,42 +9,118 @@ const PRODUCT_NAME: &[u8] = b"mb-rs";
 const MAX_FILE_RECORD: u16 = 0x270F;
 const FILE_REFERENCE_TYPE: u8 = 6;
 
-/// Apply one decoded request to the in-memory server.
+/// Event log bits. A receive event has bit 7 set, and a send event has bit 6 set and bit 7 clear.
+const RECEIVE_EVENT: u8 = 0x80;
+const RECEIVE_COMMUNICATION_ERROR: u8 = 0x02;
+const RECEIVE_BROADCAST: u8 = 0x40;
+const SEND_EVENT: u8 = 0x40;
+const LISTEN_ONLY: u8 = 0x20;
+const ENTERED_LISTEN_ONLY_EVENT: u8 = 0x04;
+const RESTART_EVENT: u8 = 0x00;
+
+/// Apply one request, or record why it could not be decoded.
+///
+/// Unit 0 is a broadcast: only writes run, and the caller sends nothing.
+pub fn process(
+    data: &mut ModbusData,
+    decoded: Result<Request<'static>, ExceptionCode>,
+    unit: u8,
+    silence_writes: bool,
+) -> Result<Option<Response>, ExceptionCode> {
+    let broadcast = unit == 0;
+    let listening = data.diagnostics.listen_only;
+    data.diagnostics.received(broadcast);
+
+    if !broadcast
+        && let Ok(request) = &decoded
+        && let Some(outcome) = restart_communications(data, request)
+    {
+        return outcome;
+    }
+
+    let outcome = match decoded {
+        _ if listening => Ok(None),
+        Err(exception) => Err(exception),
+        Ok(request) => {
+            let write = is_write(&request);
+            if (broadcast && !write) || (silence_writes && write) {
+                Ok(None)
+            } else {
+                let outcome = dispatch(data, &request, unit);
+                if matches!(outcome, Ok(Some(_))) && counts_event(&request) {
+                    let count = &mut data.diagnostics.event_count;
+                    *count = count.saturating_add(1);
+                }
+                outcome
+            }
+        }
+    };
+    data.diagnostics.finished(&outcome, broadcast);
+    outcome
+}
+
+#[cfg(test)]
 pub fn handle_request(
     data: &mut ModbusData,
     request: Request<'static>,
     unit: u8,
 ) -> Result<Option<Response>, ExceptionCode> {
-    if data.diagnostics.listen_only && !is_restart(&request) {
-        data.diagnostics.no_response_count = data.diagnostics.no_response_count.saturating_add(1);
-        return Ok(None);
+    process(data, Ok(request), unit, false)
+}
+
+impl Diagnostics {
+    fn received(&mut self, broadcast: bool) {
+        self.message_count = self.message_count.saturating_add(1);
+        self.server_message_count = self.server_message_count.saturating_add(1);
+        let broadcast = if broadcast { RECEIVE_BROADCAST } else { 0 };
+        self.push_event(RECEIVE_EVENT | broadcast | self.listen_only_bit());
     }
 
-    if is_restart(&request) {
-        return restart_communications(data, &request);
+    pub fn communication_error(&mut self) {
+        self.comm_error_count = self.comm_error_count.saturating_add(1);
+        self.push_event(RECEIVE_EVENT | RECEIVE_COMMUNICATION_ERROR | self.listen_only_bit());
     }
 
-    data.diagnostics.message_count = data.diagnostics.message_count.saturating_add(1);
-    data.diagnostics.server_message_count = data.diagnostics.server_message_count.saturating_add(1);
-    push_event(data, 0x80);
-
-    let outcome = dispatch(data, &request, unit);
-    match &outcome {
-        Ok(Some(_)) => {
-            if counts_event(&request) {
-                data.diagnostics.event_count = data.diagnostics.event_count.saturating_add(1);
+    fn finished(&mut self, outcome: &Result<Option<Response>, ExceptionCode>, broadcast: bool) {
+        let mut event = SEND_EVENT | self.listen_only_bit();
+        if let Err(exception) = outcome {
+            self.exception_count = self.exception_count.saturating_add(1);
+            let bit = match u8::from(*exception) {
+                1..=3 => 0x01,
+                4 => 0x02,
+                5 | 6 => 0x04,
+                7 => 0x08,
+                _ => 0,
+            };
+            if !broadcast {
+                event |= bit;
             }
-            push_event(data, 0x40);
         }
-        Ok(None) => {
-            data.diagnostics.no_response_count =
-                data.diagnostics.no_response_count.saturating_add(1);
+        if broadcast || matches!(outcome, Ok(None)) {
+            self.no_response_count = self.no_response_count.saturating_add(1);
         }
-        Err(_) => {
-            data.diagnostics.exception_count = data.diagnostics.exception_count.saturating_add(1);
-        }
+        self.push_event(event);
     }
-    outcome
+
+    fn listen_only_bit(&self) -> u8 {
+        if self.listen_only { LISTEN_ONLY } else { 0 }
+    }
+
+    /// Newest first. The log keeps 64 events.
+    fn push_event(&mut self, event: u8) {
+        self.events.push_front(event);
+        self.events.truncate(64);
+    }
+
+    /// Reset the counters and the diagnostic register. The event log is separate.
+    fn clear_counters(&mut self) {
+        *self = Self {
+            delimiter: self.delimiter,
+            listen_only: self.listen_only,
+            events: std::mem::take(&mut self.events),
+            ..Self::default()
+        };
+    }
 }
 
 fn dispatch(
@@ -122,9 +199,6 @@ fn dispatch(
             Response::ReadWriteMultipleRegisters(data.holding_registers[read_range].to_vec())
         }
         Request::ReportServerId => {
-            // tokio-modbus sizes this typed response one byte short of what it encodes,
-            // so the TCP length field would truncate the last byte. A custom PDU keeps
-            // the length and the encoded bytes in agreement.
             let name = PRODUCT_NAME;
             let mut payload = Vec::with_capacity(3 + name.len());
             let byte_count = u8::try_from(2 + name.len()).expect("server id fits in the PDU");
@@ -139,24 +213,18 @@ fn dispatch(
             let payload = device_identification_payload(code_value, *object_id)?;
             Response::Custom(0x2B, Bytes::from(payload))
         }
-        Request::Custom(0x07, bytes) if bytes.is_empty() => {
+        Request::Custom(0x07, _) => {
             Response::Custom(0x07, Bytes::from(vec![exception_status(data)]))
         }
-        Request::Custom(0x08, bytes) => {
-            let (sub, word) = words(bytes)?;
-            let response_word = diagnostics(data, sub, word)?;
-            if data.diagnostics.listen_only {
-                return Ok(None);
-            }
-            Response::Custom(0x08, Bytes::from(word_pair(sub, response_word)))
-        }
-        Request::Custom(0x0B, bytes) if bytes.is_empty() => Response::Custom(
+        Request::Custom(0x08, bytes) => match diagnostics(data, bytes)? {
+            Some(reply) => Response::Custom(0x08, Bytes::from(reply)),
+            None => return Ok(None),
+        },
+        Request::Custom(0x0B, _) => Response::Custom(
             0x0B,
             Bytes::from(word_pair(0x0000, data.diagnostics.event_count)),
         ),
-        Request::Custom(0x0C, bytes) if bytes.is_empty() => {
-            Response::Custom(0x0C, Bytes::from(event_log(data)))
-        }
+        Request::Custom(0x0C, _) => Response::Custom(0x0C, Bytes::from(event_log(data))),
         Request::Custom(0x14, bytes) => {
             Response::Custom(0x14, Bytes::from(read_file(data, bytes)?))
         }
@@ -208,16 +276,6 @@ fn exception_status(data: &ModbusData) -> u8 {
     status
 }
 
-fn words(bytes: &[u8]) -> Result<(u16, u16), ExceptionCode> {
-    if bytes.len() != 4 {
-        return Err(ExceptionCode::IllegalDataValue);
-    }
-    Ok((
-        u16::from_be_bytes([bytes[0], bytes[1]]),
-        u16::from_be_bytes([bytes[2], bytes[3]]),
-    ))
-}
-
 fn word_pair(first: u16, second: u16) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(4);
     bytes.extend(first.to_be_bytes());
@@ -225,74 +283,92 @@ fn word_pair(first: u16, second: u16) -> Vec<u8> {
     bytes
 }
 
-fn diagnostics(data: &mut ModbusData, sub: u16, word: u16) -> Result<u16, ExceptionCode> {
-    match sub {
-        0x0000 => Ok(word),
-        0x0002 => Ok(data.diagnostics.register),
+/// Function 08. `None` means the sub-function sends no response.
+///
+/// An unknown sub-function is exception 01, and a data field the specification does not list is
+/// exception 03. Restart is handled before this, except in a broadcast, which never gets here.
+fn diagnostics(data: &mut ModbusData, bytes: &[u8]) -> Result<Option<Vec<u8>>, ExceptionCode> {
+    let (sub, field) = bytes
+        .split_at_checked(2)
+        .ok_or(ExceptionCode::IllegalDataValue)?;
+    let sub = u16::from_be_bytes([sub[0], sub[1]]);
+    if sub == 0x0000 {
+        // Any number of data words comes back unchanged.
+        if field.is_empty() || !field.len().is_multiple_of(2) {
+            return Err(ExceptionCode::IllegalDataValue);
+        }
+        return Ok(Some(bytes.to_vec()));
+    }
+    if !matches!(sub, 0x0001..=0x0004 | 0x000A..=0x0012 | 0x0014) {
+        return Err(ExceptionCode::IllegalFunction);
+    }
+    let [word] = words(field)?;
+    let valid = match sub {
+        0x0001 => matches!(word, 0x0000 | 0xFF00),
+        0x0003 => word & 0x00FF == 0,
+        _ => word == 0,
+    };
+    if !valid {
+        return Err(ExceptionCode::IllegalDataValue);
+    }
+    let state = &mut data.diagnostics;
+    let reply = match sub {
+        0x0002 => state.register,
         0x0003 => {
-            data.diagnostics.delimiter = (word >> 8) as u8;
-            Ok(word)
+            state.delimiter = (word >> 8) as u8;
+            word
         }
         0x0004 => {
-            data.diagnostics.listen_only = true;
-            push_event(data, 0x04);
-            Ok(word)
+            state.listen_only = true;
+            state.push_event(ENTERED_LISTEN_ONLY_EVENT);
+            return Ok(None);
         }
         0x000A => {
-            clear_counters(data);
-            Ok(word)
+            state.clear_counters();
+            word
         }
-        0x000B => Ok(data.diagnostics.message_count),
-        0x000C => Ok(data.diagnostics.comm_error_count),
-        0x000D => Ok(data.diagnostics.exception_count),
-        0x000E => Ok(data.diagnostics.server_message_count),
-        0x000F => Ok(data.diagnostics.no_response_count),
-        0x0010 => Ok(data.diagnostics.nak_count),
-        0x0011 => Ok(data.diagnostics.busy_count),
-        0x0012 => Ok(data.diagnostics.overrun_count),
+        0x000B => state.message_count,
+        0x000C => state.comm_error_count,
+        0x000D => state.exception_count,
+        0x000E => state.server_message_count,
+        0x000F => state.no_response_count,
+        0x0010 => state.nak_count,
+        0x0011 => state.busy_count,
+        0x0012 => state.overrun_count,
         0x0014 => {
-            data.diagnostics.overrun_count = 0;
-            Ok(word)
+            state.overrun_count = 0;
+            word
         }
-        _ => Err(ExceptionCode::IllegalFunction),
-    }
+        _ => word,
+    };
+    Ok(Some(word_pair(sub, reply)))
 }
 
+/// Function 08 sub-function 01 with a listed data field. `None` means another request.
+///
+/// It is the only request that runs in listen-only mode, and then it sends no response.
 fn restart_communications(
     data: &mut ModbusData,
     request: &Request<'static>,
-) -> Result<Option<Response>, ExceptionCode> {
-    let Request::Custom(_, bytes) = request else {
-        return Err(ExceptionCode::IllegalFunction);
+) -> Option<Result<Option<Response>, ExceptionCode>> {
+    let Request::Custom(0x08, bytes) = request else {
+        return None;
     };
-    let (_, word) = words(bytes)?;
-    data.diagnostics.listen_only = false;
+    let Ok([0x0001, word @ (0x0000 | 0xFF00)]) = words(bytes) else {
+        return None;
+    };
+    let state = &mut data.diagnostics;
+    let response =
+        (!state.listen_only).then(|| Response::Custom(0x08, Bytes::copy_from_slice(bytes)));
+    // The specification sends the response before the restart.
+    state.push_event(SEND_EVENT | state.listen_only_bit());
+    state.listen_only = false;
+    state.clear_counters();
     if word == 0xFF00 {
-        clear_counters(data);
+        state.events.clear();
     }
-    push_event(data, 0x00);
-    Ok(Some(Response::Custom(0x08, Bytes::copy_from_slice(bytes))))
-}
-
-fn clear_counters(data: &mut ModbusData) {
-    data.diagnostics.register = 0;
-    data.diagnostics.event_count = 0;
-    data.diagnostics.message_count = 0;
-    data.diagnostics.comm_error_count = 0;
-    data.diagnostics.exception_count = 0;
-    data.diagnostics.server_message_count = 0;
-    data.diagnostics.no_response_count = 0;
-    data.diagnostics.nak_count = 0;
-    data.diagnostics.busy_count = 0;
-    data.diagnostics.overrun_count = 0;
-    data.diagnostics.events.clear();
-}
-
-fn is_restart(request: &Request<'_>) -> bool {
-    match request {
-        Request::Custom(0x08, bytes) => matches!(words(bytes), Ok((0x0001, _))),
-        _ => false,
-    }
+    state.push_event(RESTART_EVENT);
+    Some(Ok(response))
 }
 
 fn counts_event(request: &Request<'_>) -> bool {
@@ -311,13 +387,6 @@ fn counts_event(request: &Request<'_>) -> bool {
             | Request::ReportServerId
             | Request::Custom(0x14 | 0x15 | 0x18, _)
     )
-}
-
-fn push_event(data: &mut ModbusData, event: u8) {
-    data.diagnostics.events.push_front(event);
-    while data.diagnostics.events.len() > 64 {
-        data.diagnostics.events.pop_back();
-    }
 }
 
 fn event_log(data: &ModbusData) -> Vec<u8> {
@@ -386,6 +455,8 @@ fn write_file(data: &mut ModbusData, bytes: &[u8]) -> Result<Vec<u8>, ExceptionC
         {
             return Err(ExceptionCode::IllegalDataAddress);
         }
+    }
+    for group in &groups {
         for (offset, value) in group.values.iter().enumerate() {
             let record = group.record + u16::try_from(offset).unwrap_or(u16::MAX);
             data.files.insert((group.file, record), *value);

@@ -330,10 +330,12 @@ name = "mb-rs"
 version = "1.2.5"
 dependencies = [
  "anyhow",
+ "async-trait",
  "backon",
  "clap",
  "clap_complete",
  "jiff",
+ "serialport",
  "tokio",
  "tokio-modbus",
  "tokio-serial",
@@ -581,10 +583,8 @@ dependencies = [
  "futures-util",
  "log",
  "smallvec",
- "socket2",
  "thiserror",
  "tokio",
- "tokio-serial",
  "tokio-util",
 ]
 

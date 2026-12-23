@@ -249,7 +249,7 @@ Do not implement these in this round.
 - [ ] Modbus UDP
 - [ ] RS-485 RTS around each RTU response
 - [ ] Configurable RTU inter-frame gap tolerance
-- [ ] Functions 08, 20, and 21 on serial RTU and on RTU over TCP. `get_request_pdu_len` rejects 0x08, 0x14, and 0x15. RTU over TCP uses that same codec. The client accepts these replies by treating the bytes received so far as one whole frame, so a reply split across serial reads may fail its CRC. That case is not tested.
+- [x] Functions 08, 20, and 21 on serial RTU and on RTU over TCP. Done with the server's own framing, see "Specification compliance fixes"
 
 ### Notes
 Library check against tokio-modbus 0.17.0 and tokio-serial 5.5.0. The service future is awaited before a TCP or RTU response is sent, and `Ok(None)` skips the response. `ExceptionCode` includes 02, 03, and 04.
@@ -331,14 +331,77 @@ Items the first pass did not exercise live. Deferred protocols stay deferred.
 - [x] RTU-over-TCP answers the functions the framer accepts, and still drops 08, 20, and 21
 - [x] FC 43/13 returns exception 01 and the TCP connection stays open
 
+## Specification compliance fixes
+
+Status: done on 2026-12-24. This work came before the open features below.
+
+### Description
+Raw-frame probes against V1.1b3, the TCP guide V1.0b, and the serial guide V1.02 found defects in both commands. The target is the application protocol for every implemented function, the TCP guide for a directly connected device, and the serial guide's Basic class (RTU, stations 1-247, broadcast, even parity).
+
+tokio-modbus 0.17.0 closes the stream when a request does not decode, and its codec is private. The server therefore gets its own framing, request parsing, and response encoding. The client keeps tokio-modbus and checks each reply itself.
+
+### Step 1: Server framing and PDU layer
+- [x] Parse every request PDU from raw bytes. A malformed request returns exception 03, an unsupported function exception 01
+- [x] Encode every response, with a 253-byte PDU limit
+- [x] TCP loop: one request at a time per connection, reply with the same transaction id. Remove `MeiRewrite` and its shared flags
+- [x] TCP: discard a frame whose protocol id is not 0
+- [x] RTU loop: end a frame after 3.5 characters of silence (1.75 ms above 19200 baud), check the CRC, and keep serving after any bad frame
+- [x] RTU: stay silent on a bad CRC and on frames for other stations
+- [x] RTU over TCP: resynchronise on the CRC instead of closing
+- [x] FC 08, 20, and 21 on RTU and RTU over TCP (#4)
+- [x] A serial I/O error ends the process with an error instead of leaving it idle
+
+### Step 2: Client reply checks
+- [x] Check quantity, address, and echoed value of every reply. A mismatch is an error, never a panic or accepted data
+- [x] Ignore a reply with another transaction id or station, and keep waiting until the response timeout
+- [x] Assemble a whole RTU reply before decoding, so split FC 08, 20, and 21 replies pass
+- [x] Serial broadcast write: send, wait the turnaround delay, exit 0
+- [x] Reject a serial broadcast read before opening the port
+
+### Step 3: Station addresses
+- [x] TCP server answers unit 0 and 255 as the device itself. Station 0 stays broadcast on RTU and RTU over TCP
+- [x] TCP client defaults to unit 255. Serial requires `--addr`
+- [x] Serial client accepts 0-247. Server station list accepts 1-247
+
+### Step 4: Diagnostics
+- [x] FC 08/00 echoes any number of data words
+- [x] FC 08/01 clears the counters for `0000` and `FF00`, clears the event log only for `FF00`, and sends no reply when leaving listen-only mode
+- [x] FC 08/0A keeps the event log
+- [x] An invalid FC 08 data field returns exception 03
+- [x] Count broadcasts in 08/0F and CRC errors in 08/0C
+- [x] FC 12 events carry the exception, listen-only, broadcast, and communication-error bits
+
+### Step 5: Defaults and TCP options
+- [x] Both commands default to 19200 baud and even parity. Stop bits default to 1 with parity and 2 without
+- [x] Set `TCP_NODELAY` and keepalive on both sides
+- [x] Give the server's idle close its own flag, off by default
+
+### Step 6: Verification
+- [x] An automated test for the behavior above, including both commands over two joined pseudo-terminals
+- [x] Rerun the raw-frame probes in debug and release builds
+- [x] `cargo test`, clippy, rustfmt, and `cargo audit`
+- [x] Update `README.md` and `README-zh.md` in the same edit as each CLI change
+
+### Notes
+- FC 07, 08, 11, 12, and 17 are marked serial-line only. The server still answers them on TCP, because the specification does not say TCP must reject them.
+- Station 0 on TCP used to be a broadcast. It now reaches the device itself, as the TCP guide says.
+- User space cannot measure the 1.5-character gap reliably through a USB adapter, so that check is best effort.
+- ASCII (#6) is needed only for the Regular class. Modbus Security is a separate protocol.
+- A pseudo-terminal has no baud rate or parity. Serial timing needs real hardware before it is called verified.
+
 ## Open features, tracked as GitHub issues
 
 Work through these in order. Each issue holds the steps, tests, and completion criteria. Finish one with a commit that says `Closes #N`, so the push to `main` closes it. These issues replace the earlier "deferred" decisions for the same features. FC 43/13 has no issue, because its payload is not published.
 
-- [ ] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：ModScan 式批量测试脚本
+Checked against the [WinTECH ModScan32 manual](https://advdownload.advantech.com/productfile/Downloadfile2/1-1I7CBWZ/Modscan32-Man.pdf). The script issue uses the manual's seven-field format, and three missing features were added. Windows UI, charts, modem dialing, OLE, and database capture stay out.
+
+- [ ] [#8](https://github.com/alfred-hong/mb-rs/issues/8) mb_client：以十六进制显示地址
+- [ ] [#9](https://github.com/alfred-hong/mb-rs/issues/9) 客户端与服务端：串口流控
+- [ ] [#10](https://github.com/alfred-hong/mb-rs/issues/10) mb_client：按数据格式写入寄存器，并支持从文件写入
+- [ ] [#1](https://github.com/alfred-hong/mb-rs/issues/1) mb_client：执行 ModScan 测试脚本
 - [ ] [#2](https://github.com/alfred-hong/mb-rs/issues/2) mb_client：支持 Modbus UDP
 - [ ] [#3](https://github.com/alfred-hong/mb-rs/issues/3) mb_server：支持 Modbus UDP，并建立共用的响应编码
-- [ ] [#4](https://github.com/alfred-hong/mb-rs/issues/4) mb_server：RTU 与 RTU over TCP 接收 FC 08/20/21
+- [x] [#4](https://github.com/alfred-hong/mb-rs/issues/4) mb_server：RTU 与 RTU over TCP 接收 FC 08/20/21
 - [ ] [#5](https://github.com/alfred-hong/mb-rs/issues/5) mb_server：可配置的 RTU 帧间隔
 - [ ] [#6](https://github.com/alfred-hong/mb-rs/issues/6) 客户端与服务端：支持 Modbus ASCII
 - [ ] [#7](https://github.com/alfred-hong/mb-rs/issues/7) 客户端与服务端：RS-485 RTS 方向控制

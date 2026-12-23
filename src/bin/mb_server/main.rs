@@ -5,17 +5,19 @@ use std::time::Duration;
 mod address;
 mod cli;
 mod handle;
+mod pdu;
+mod rtu;
 mod runtime;
 mod serial;
+mod serve;
 mod snapshot;
 
 use anyhow::Context;
 use clap::{CommandFactory, Parser};
 use cli::{Cli, Command, forced_fault, served_stations};
-use runtime::{
-    ModbusData, ServerListen, ServerRuntime, run_rtu_over_tcp_server, run_rtu_server,
-    run_tcp_server, server_listen,
-};
+use runtime::{ModbusData, ServerListen, ServerRuntime, server_listen};
+use serial::SerialSettings;
+use serve::{run_rtu_over_tcp_server, run_rtu_server, run_tcp_server};
 use snapshot::{load_file, save_file};
 
 #[tokio::main]
@@ -45,6 +47,7 @@ async fn main() -> anyhow::Result<()> {
         units: stations,
         verbose: cli.verbose,
         timeout_secs: cli.timeout,
+        idle: (cli.idle_timeout > 0).then(|| Duration::from_secs(cli.idle_timeout)),
         delay: Duration::from_millis(cli.delay_ms.unwrap_or(0)),
         forced,
         silence_writes: cli.silence_writes,
@@ -66,10 +69,7 @@ async fn main() -> anyhow::Result<()> {
             println!("Starting Modbus RTU server on {}", device_path.display());
             run_rtu_server(
                 &device_path,
-                cli.baud,
-                &cli.parity,
-                &cli.stop_bits,
-                &cli.data_bits,
+                SerialSettings::new(cli.baud, cli.parity, cli.stop_bits, cli.data_bits),
                 runtime,
                 served,
             )
@@ -110,6 +110,9 @@ fn print_config(cli: &Cli, stations: &[u8]) {
     println!("Configuration:");
     println!("  Modbus address: {station_list}");
     println!("  Timeout: {}s", cli.timeout);
+    if cli.idle_timeout > 0 {
+        println!("  Idle timeout: {}s", cli.idle_timeout);
+    }
     if let Some(delay) = cli.delay_ms {
         println!("  Response delay: {delay}ms");
     }
@@ -152,6 +155,10 @@ mod server_cli_tests;
 #[cfg(test)]
 #[path = "server_handle_tests.rs"]
 mod server_handle_tests;
+
+#[cfg(test)]
+#[path = "server_protocol_tests.rs"]
+mod server_protocol_tests;
 
 #[cfg(test)]
 #[path = "server_service_tests.rs"]
